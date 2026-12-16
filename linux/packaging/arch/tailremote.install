@@ -17,6 +17,8 @@ _allow_tailscale_ufw() {
 
 post_install() {
     _allow_tailscale_ufw
+    printf '==> On KDE Plasma Wayland, pre-authorize once with: tailremote authorize\n'
+    printf '==> Optional uinput rule (for lockscreen typing): sudo install -Dm644 /usr/share/tailremote/99-tailremote-uinput.rules /etc/udev/rules.d/99-tailremote-uinput.rules\n'
     printf '==> Enable the user service with: systemctl --user enable --now tailremote-host.service\n'
 }
 

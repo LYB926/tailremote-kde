@@ -1,14 +1,18 @@
-pkgname=tailremote
+pkgname=tailremote-kde
 pkgver=2.0.0
 pkgrel=1
-pkgdesc="Pure-C11 remote desktop host for Hyprland, Omarchy & Wayland over Tailscale"
+pkgdesc="Pure-C11 remote desktop host for KDE Plasma 6 Wayland, Hyprland & Wayland over Tailscale"
 arch=('x86_64' 'aarch64')
 url="https://github.com/LewisOrton/tailremote"
 license=('AGPL-3.0-only')
-depends=('wayland' 'libpipewire' 'wl-clipboard' 'curl' 'openssl')
+provides=('tailremote')
+conflicts=('tailremote' 'tailremote-bin')
+depends=('wayland' 'libpipewire' 'dbus' 'libei' 'wl-clipboard' 'curl' 'openssl')
 makedepends=('cmake' 'ninja' 'gcc' 'pkgconf' 'wayland-protocols' 'python' 'esbuild' 'nodejs')
 optdepends=(
-    'hyprland: Wayland desktop capture and input integration'
+    'xdg-desktop-portal-kde: KDE Plasma Wayland ScreenCast and RemoteDesktop portal'
+    'libkscreen: KDE display layout enumeration via kscreen-doctor'
+    'hyprland: Hyprland Wayland desktop capture and input integration'
     'libnotify: desktop notifications via notify-send'
     'waybar: Omarchy status bar module'
     'tailscale: Tailnet HTTPS access'
@@ -43,6 +47,8 @@ package() {
         "${pkgdir}/usr/lib/systemd/user/tailremote-host.service"
     install -Dm755 "${root}/linux/packaging/waybar-tailremote.sh" \
         "${pkgdir}/usr/share/tailremote/waybar-tailremote.sh"
+    install -Dm644 "${root}/linux/packaging/99-tailremote-uinput.rules" \
+        "${pkgdir}/usr/share/tailremote/99-tailremote-uinput.rules"
     install -Dm644 "${root}/linux/packaging/tailremote.desktop" \
         "${pkgdir}/usr/share/applications/tailremote.desktop"
     install -dm755 "${pkgdir}/usr/share/tailremote/web"

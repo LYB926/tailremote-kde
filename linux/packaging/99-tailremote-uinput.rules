@@ -1,0 +1,6 @@
+# Optional udev rule granting the active logged-in seat user read/write access
+# to /dev/uinput for TailRemote KDE lockscreen typing & virtual monitor input.
+# Install manually if desired:
+#   sudo install -Dm644 /usr/share/tailremote/99-tailremote-uinput.rules /etc/udev/rules.d/99-tailremote-uinput.rules
+#   sudo udevadm control --reload-rules && sudo udevadm trigger /dev/uinput
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"
