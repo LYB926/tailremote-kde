@@ -49,10 +49,12 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
     bool dn_active = st->direct_enabled;
     bool online = ts_active || dn_active;
     bool has_display = (st->host_running || st->display_count > 0);
-    bool is_ready = online && has_display;
+    bool is_ready = st->host_running && online && has_display;
 
     char status_txt[48];
-    if (!online) {
+    if (!st->host_running) {
+        snprintf(status_txt, sizeof(status_txt), "Stopped");
+    } else if (!online) {
         snprintf(status_txt, sizeof(status_txt), "Offline");
     } else if (!has_display) {
         snprintf(status_txt, sizeof(status_txt), "No Display");

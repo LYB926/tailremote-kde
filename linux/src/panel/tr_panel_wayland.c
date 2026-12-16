@@ -1,5 +1,6 @@
 #include "tr_panel_internal.h"
 #include "tr_kde_theme.h"
+#include "tr_proc.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <errno.h>
@@ -253,6 +254,43 @@ static void draw_and_commit(tr_wl_panel_t *p) {
     p->dirty = false;
 }
 
+static void panel_ensure_host_running(tr_wl_panel_t *p) {
+    if (!p || p->cfg.fuzz_steps > 0 || p->state.host_running) return;
+    const char *no_auto = getenv("TAILREMOTE_PANEL_NO_AUTOSTART");
+    if (no_auto && strcmp(no_auto, "1") == 0) return;
+
+    bool started = false;
+    uint16_t port = p->cfg.host_port ? p->cfg.host_port : 7442;
+    if (port == 7442) {
+        const char *sc_argv[] = {
+            "systemctl", "--user", "start", "tailremote-host.service", NULL
+        };
+        int ec = -1;
+        if (tr_proc_capture(sc_argv, 2500, 4096, false, NULL, NULL, &ec) == 0 && ec == 0) {
+            started = true;
+        }
+    }
+    if (!started) {
+        char self_exe[PATH_MAX] = {0};
+        ssize_t n = readlink("/proc/self/exe", self_exe, sizeof(self_exe) - 1);
+        const char *exe = (n > 0) ? self_exe : "tailremote";
+        char port_str[16];
+        snprintf(port_str, sizeof(port_str), "%u", (unsigned)port);
+        const char *up_argv[] = { exe, "up", "--port", port_str, NULL };
+        if (tr_proc_spawn_detached(up_argv, NULL) == 0) {
+            started = true;
+        }
+    }
+    if (!started) return;
+
+    /* Give the host a brief moment to bind 127.0.0.1:<port> before first paint */
+    for (int i = 0; i < 6; ++i) {
+        usleep(100000);
+        tr_panel_refresh_live_state(&p->state, p->cfg.host_port, false);
+        if (p->state.host_running) break;
+    }
+}
+
 int tr_panel_run(const tr_panel_config_t *cfg) {
     tr_wl_panel_t p;
     memset(&p, 0, sizeof(p));
@@ -311,6 +349,9 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
         p.next_probe_ms = tr_panel_monotonic_ms();
     }
     tr_panel_refresh_live_state(&p.state, p.cfg.host_port, p.cfg.fuzz_steps > 0);
+    if (!p.state.host_running) {
+        panel_ensure_host_running(&p);
+    }
     tr_panel_compute_layout(p.width, p.height, &p.state, &p.layout);
     p.last_refresh_ms = tr_panel_monotonic_ms();
     init_omarchy_watch(&p);

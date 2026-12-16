@@ -1,6 +1,7 @@
 #include "tr_panel_state.h"
 #include "tr_capture.h"
 #include "tr_json.h"
+#include "tr_proc.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -77,7 +78,47 @@ static bool autostart_desktop_path(char *out, size_t cap) {
     return n > 0 && (size_t)n < cap;
 }
 
+static bool systemd_unit_installed(void) {
+    if (access("/usr/lib/systemd/user/tailremote-host.service", F_OK) == 0 ||
+        access("/usr/local/lib/systemd/user/tailremote-host.service", F_OK) == 0) {
+        return true;
+    }
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) return false;
+    char path[PATH_MAX];
+    int n = snprintf(path, sizeof(path), "%s/.config/systemd/user/tailremote-host.service", home);
+    return n > 0 && (size_t)n < sizeof(path) && access(path, F_OK) == 0;
+}
+
+static bool systemd_autostart_enabled(void) {
+    const char *xdg = getenv("XDG_CONFIG_HOME");
+    const char *home = getenv("HOME");
+    char base[PATH_MAX];
+    if (xdg && xdg[0]) {
+        snprintf(base, sizeof(base), "%s", xdg);
+    } else if (home && home[0]) {
+        snprintf(base, sizeof(base), "%s/.config", home);
+    } else {
+        return false;
+    }
+    static const char *const k_wants[] = {
+        "systemd/user/graphical-session.target.wants/tailremote-host.service",
+        "systemd/user/default.target.wants/tailremote-host.service",
+    };
+    for (size_t i = 0; i < sizeof(k_wants) / sizeof(k_wants[0]); ++i) {
+        char p[PATH_MAX];
+        int n = snprintf(p, sizeof(p), "%s/%s", base, k_wants[i]);
+        if (n > 0 && (size_t)n < sizeof(p) && access(p, F_OK) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool autostart_is_enabled(void) {
+    if (systemd_autostart_enabled()) {
+        return true;
+    }
     char path[PATH_MAX];
     if (!autostart_desktop_path(path, sizeof(path))) return false;
     struct stat sb;
@@ -86,7 +127,22 @@ static bool autostart_is_enabled(void) {
 
 bool tr_panel_autostart_set_enabled(bool enable) {
     char path[PATH_MAX];
-    if (!autostart_desktop_path(path, sizeof(path))) return false;
+    bool have_desktop = autostart_desktop_path(path, sizeof(path));
+
+    if (systemd_unit_installed()) {
+        const char *argv[] = {
+            "systemctl", "--user", enable ? "enable" : "disable",
+            "tailremote-host.service", NULL
+        };
+        int ec = -1;
+        if (tr_proc_capture(argv, 3000, 4096, false, NULL, NULL, &ec) == 0 && ec == 0) {
+            /* Remove legacy XDG autostart file to prevent double-launching tailremote up */
+            if (have_desktop) (void)unlink(path);
+            return true;
+        }
+    }
+
+    if (!have_desktop) return false;
     if (!enable) {
         return unlink(path) == 0 || errno == ENOENT;
     }
