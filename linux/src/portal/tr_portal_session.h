@@ -95,6 +95,7 @@ int tr_portal_session_notify_key(tr_portal_session_t *s, int32_t evdev_keycode, 
 
 /* Interactive local authorization helper for `tailremote authorize`. Returns 0 on success. */
 int tr_portal_session_authorize(bool force_reprompt);
+int tr_portal_authorize_headless(void);
 
 /* Lightweight D-Bus ScreenSaver idle inhibitor (org.freedesktop.ScreenSaver.Inhibit). */
 typedef struct tr_dbus_idle_inhibit tr_dbus_idle_inhibit_t;

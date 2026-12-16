@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1191,6 +1192,40 @@ tr_portal_session_t *tr_portal_virtual_acquire(const char *display_id) {
     }
     pthread_mutex_unlock(&g_virtual_mu);
     return s;
+}
+
+int tr_portal_authorize_headless(void) {
+    char app_id[128];
+    tr_portal_resolve_app_id(app_id, sizeof(app_id));
+    if (!app_id[0] || strspn(app_id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != strlen(app_id)) {
+        fprintf(stderr, "Invalid Portal application ID.\n");
+        return 1;
+    }
+    if (!isatty(STDIN_FILENO) || !isatty(STDERR_FILENO)) {
+        fprintf(stderr, "Run 'tailremote authorize --headless' in an interactive terminal to confirm.\n");
+        return 1;
+    }
+    fprintf(stderr, "Allow '%s' persistent KDE screen capture and remote input without further prompts? [y/N] ", app_id);
+    fflush(stderr);
+    char answer[16];
+    if (!fgets(answer, sizeof(answer), stdin) ||
+        (strcasecmp(answer, "y\n") != 0 && strcasecmp(answer, "yes\n") != 0)) {
+        fprintf(stderr, "Authorization cancelled.\n");
+        return 1;
+    }
+
+    const char *argv[] = {
+        "busctl", "--user", "--", "call", "org.freedesktop.impl.portal.PermissionStore",
+        "/org/freedesktop/impl/portal/PermissionStore", "org.freedesktop.impl.portal.PermissionStore",
+        "SetPermission", "sbssas", "kde-authorized", "true", "remote-desktop", app_id, "1", "yes", NULL
+    };
+    int ec = -1;
+    if (tr_proc_capture(argv, 5000, 4096, false, NULL, NULL, &ec) != 0 || ec != 0) {
+        fprintf(stderr, "KDE authorization failed. Check that busctl and the user session bus are available.\n");
+        return 1;
+    }
+    printf("KDE remote desktop access granted to '%s'.\n", app_id);
+    return 0;
 }
 
 int tr_portal_session_authorize(bool force_reprompt) {

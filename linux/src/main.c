@@ -77,13 +77,13 @@ static void print_help(void) {
     printf(
         "TailRemote %s (Linux / Omarchy native host)\n\n"
         "Usage:\n"
-        "  tailremote                  Open the native Wayland Hub UI (or 'up' when headless)\n"
-        "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
-        "  tailremote up [options]     Start the TailRemote host server\n"
-        "  tailremote authorize        Pre-authorize XDG RemoteDesktop/ScreenCast portal\n"
-        "  tailremote status           Show Tailscale, display, encoder, and desktop status\n"
-        "  tailremote --version, -v    Print version\n"
-        "  tailremote --help, -h       Show this help\n\n"
+        "  tailremote                      Open the native Wayland Hub UI (or 'up' when headless)\n"
+        "  tailremote panel [options]      Open the native Wayland / Omarchy Hub UI\n"
+        "  tailremote up [options]         Start the TailRemote host server\n"
+        "  tailremote authorize [options]  Pre-authorize remote desktop access\n"
+        "  tailremote status               Show Tailscale, display, encoder, and desktop status\n"
+        "  tailremote --version, -v        Print version\n"
+        "  tailremote --help, -h           Show this help\n\n"
         "Options for 'panel':\n"
         "  --port <N>                  Local host HTTP port to query (default: 7442)\n"
         "  --theme <colors.toml>       Override Omarchy theme palette file\n"
@@ -93,11 +93,14 @@ static void print_help(void) {
         "  --port <N>                  Local HTTP listen port (default: 7442)\n"
         "  --https-port <N>            Tailscale Serve HTTPS port (default: 7443)\n"
         "  --web-dir <DIR>             Path to web/ static assets\n"
-        "  --headless                  Create a headless Hyprland output if no display exists\n"
+        "  --headless                  Create a KDE or Hyprland output if no display exists\n"
         "  --direct                    Direct Network mode (0.0.0.0 + session token auth)\n"
         "  --token <TOKEN>             Custom token for --direct mode\n"
         "  --no-serve                  Do not run 'tailscale serve --bg'\n"
-        "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n",
+        "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n\n"
+        "Options for 'authorize':\n"
+        "  --force, -f                 Request graphical consent again\n"
+        "  --headless                  Confirm persistent KDE remote desktop access in the terminal\n",
         TAILREMOTE_VERSION);
 }
 
@@ -731,20 +734,26 @@ static int cmd_panel(int argc, char **argv) {
 
 static int cmd_authorize(int argc, char **argv) {
     bool force = false;
+    bool headless = false;
     for (int i = 0; i < argc; ++i) {
         if (strcmp(argv[i], "--force") == 0 || strcmp(argv[i], "-f") == 0) {
             force = true;
+        } else if (strcmp(argv[i], "--headless") == 0) {
+            headless = true;
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: tailremote authorize [--force]\n\n"
-                   "Pre-authorize the XDG RemoteDesktop/ScreenCast portal locally and persist\n"
-                   "the restore token so remote viewers can connect without re-prompting.\n");
+            print_help();
             return 0;
         } else {
             fprintf(stderr, "Unknown option: %s\n", argv[i]);
             return 1;
         }
     }
+    if (headless && force) {
+        fprintf(stderr, "--headless cannot be combined with --force.\n");
+        return 1;
+    }
 #ifdef TAILREMOTE_HAS_PORTAL
+    if (headless) return tr_portal_authorize_headless();
     return tr_portal_session_authorize(force);
 #else
     (void)force;
