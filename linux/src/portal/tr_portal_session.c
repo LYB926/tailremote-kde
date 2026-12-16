@@ -4,9 +4,12 @@
 
 #include "tr_portal_session.h"
 #include "tr_portal_store.h"
+#include "capture/tr_displays_kde.h"
+#include "tr_proc.h"
 
 #include <dbus/dbus.h>
 
+#include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -46,6 +49,10 @@ static atomic_uint g_tok_seq = 1;
 
 static pthread_mutex_t g_active_mu = PTHREAD_MUTEX_INITIALIZER;
 static tr_portal_session_t *g_active_session = NULL;
+
+static pthread_mutex_t g_virtual_mu = PTHREAD_MUTEX_INITIALIZER;
+static tr_portal_session_t *g_virtual_session = NULL;
+static char g_virtual_name[64] = {0};
 
 static void init_dbus_threads(void) {
     dbus_threads_init_default();
@@ -286,12 +293,16 @@ static void parse_start_results(DBusMessage *resp, tr_portal_session_t *s) {
                    dbus_message_iter_get_arg_type(&var) == DBUS_TYPE_ARRAY) {
             DBusMessageIter sarr;
             dbus_message_iter_recurse(&var, &sarr);
-            if (dbus_message_iter_get_arg_type(&sarr) == DBUS_TYPE_STRUCT) {
+            while (dbus_message_iter_get_arg_type(&sarr) == DBUS_TYPE_STRUCT &&
+                   s->info.stream_count < TR_PORTAL_MAX_STREAMS) {
+                tr_portal_stream_entry_t *ent = &s->info.streams[s->info.stream_count];
+                memset(ent, 0, sizeof(*ent));
+
                 DBusMessageIter st, props;
                 dbus_message_iter_recurse(&sarr, &st);
                 dbus_uint32_t nid = 0;
                 dbus_message_iter_get_basic(&st, &nid);
-                s->info.node_id = (uint32_t)nid;
+                ent->node_id = (uint32_t)nid;
                 dbus_message_iter_next(&st);
                 if (dbus_message_iter_get_arg_type(&st) == DBUS_TYPE_ARRAY) {
                     dbus_message_iter_recurse(&st, &props);
@@ -310,8 +321,8 @@ static void parse_start_results(DBusMessage *resp, tr_portal_session_t *s) {
                             dbus_message_iter_get_basic(&tup, &lw);
                             dbus_message_iter_next(&tup);
                             dbus_message_iter_get_basic(&tup, &lh);
-                            s->info.logical_w = (int32_t)lw;
-                            s->info.logical_h = (int32_t)lh;
+                            ent->logical_w = (int32_t)lw;
+                            ent->logical_h = (int32_t)lh;
                         } else if (pk && strcmp(pk, "position") == 0 &&
                                    dbus_message_iter_get_arg_type(&pv) == DBUS_TYPE_STRUCT) {
                             DBusMessageIter tup;
@@ -320,30 +331,83 @@ static void parse_start_results(DBusMessage *resp, tr_portal_session_t *s) {
                             dbus_message_iter_get_basic(&tup, &px);
                             dbus_message_iter_next(&tup);
                             dbus_message_iter_get_basic(&tup, &py);
-                            s->info.pos_x = (int32_t)px;
-                            s->info.pos_y = (int32_t)py;
-                            s->info.has_position = true;
+                            ent->pos_x = (int32_t)px;
+                            ent->pos_y = (int32_t)py;
+                            ent->has_position = true;
                         } else if (pk && strcmp(pk, "mapping_id") == 0 &&
                                    dbus_message_iter_get_arg_type(&pv) == DBUS_TYPE_STRING) {
                             const char *mid = NULL;
                             dbus_message_iter_get_basic(&pv, &mid);
                             if (mid && mid[0]) {
-                                snprintf(s->info.mapping_id, sizeof(s->info.mapping_id), "%s", mid);
+                                snprintf(ent->mapping_id, sizeof(ent->mapping_id), "%s", mid);
                             }
                         }
                         dbus_message_iter_next(&props);
                     }
                 }
+                if (ent->node_id != 0) {
+                    s->info.stream_count++;
+                }
+                dbus_message_iter_next(&sarr);
             }
         }
         dbus_message_iter_next(&aiter);
     }
+
+    if (s->info.stream_count > 0) {
+        const tr_portal_stream_entry_t *s0 = &s->info.streams[0];
+        s->info.node_id      = s0->node_id;
+        s->info.logical_w    = s0->logical_w;
+        s->info.logical_h    = s0->logical_h;
+        s->info.pos_x        = s0->pos_x;
+        s->info.pos_y        = s0->pos_y;
+        s->info.has_position = s0->has_position;
+        snprintf(s->info.mapping_id, sizeof(s->info.mapping_id), "%s", s0->mapping_id);
+    }
 }
 
-static bool portal_open_once(tr_portal_session_t *s, bool want_remote_desktop,
-                             bool show_cursor, const char *restore_tok,
+static int open_pw_remote_locked(tr_portal_session_t *s) {
+    if (!s || !s->bus || !s->session_handle[0] || atomic_load(&s->closed)) {
+        return -1;
+    }
+    DBusMessage *m = dbus_message_new_method_call(TR_PORTAL_DEST, TR_PORTAL_PATH,
+                                                  TR_PORTAL_SC, "OpenPipeWireRemote");
+    if (!m) return -1;
+    const char *sh = s->session_handle;
+    DBusMessageIter it, dict;
+    dbus_message_iter_init_append(m, &it);
+    dbus_message_iter_append_basic(&it, DBUS_TYPE_OBJECT_PATH, &sh);
+    dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &dict);
+    dbus_message_iter_close_container(&it, &dict);
+
+    DBusError err;
+    dbus_error_init(&err);
+    DBusMessage *reply = dbus_connection_send_with_reply_and_block(s->bus, m, 10000, &err);
+    dbus_message_unref(m);
+    if (!reply) {
+        fprintf(stderr, "[portal] OpenPipeWireRemote failed: %s\n",
+                err.message ? err.message : "unknown");
+        dbus_error_free(&err);
+        return -1;
+    }
+    int fd = -1;
+    if (!dbus_message_get_args(reply, &err, DBUS_TYPE_UNIX_FD, &fd, DBUS_TYPE_INVALID) || fd < 0) {
+        fprintf(stderr, "[portal] OpenPipeWireRemote invalid fd: %s\n",
+                err.message ? err.message : "unknown");
+        dbus_error_free(&err);
+        dbus_message_unref(reply);
+        return -1;
+    }
+    dbus_message_unref(reply);
+    return fd;
+}
+
+static bool portal_open_once(tr_portal_session_t *s, uint32_t source_types,
+                             bool want_remote_desktop, bool show_cursor,
+                             bool multiple, const char *restore_tok,
                              int consent_timeout_sec, dbus_uint32_t *out_start_code) {
     if (out_start_code) *out_start_code = 99;
+    if (source_types == 0) source_types = TR_PORTAL_SOURCE_MONITOR;
 
     uint32_t rd_ver = want_remote_desktop ? get_portal_u32_prop(s->bus, TR_PORTAL_RD, "version") : 0;
     uint32_t sc_ver = get_portal_u32_prop(s->bus, TR_PORTAL_SC, "version");
@@ -351,10 +415,19 @@ static bool portal_open_once(tr_portal_session_t *s, bool want_remote_desktop,
         fprintf(stderr, "[portal] org.freedesktop.portal.ScreenCast unavailable\n");
         return false;
     }
+    if (source_types == TR_PORTAL_SOURCE_VIRTUAL) {
+        uint32_t avail_sources = get_portal_u32_prop(s->bus, TR_PORTAL_SC, "AvailableSourceTypes");
+        if (avail_sources != 0 && (avail_sources & TR_PORTAL_SOURCE_VIRTUAL) == 0) {
+            fprintf(stderr, "[portal] compositor does not advertise VIRTUAL screen cast source (avail=0x%x)\n",
+                    avail_sources);
+            return false;
+        }
+    }
 
     bool use_rd = (want_remote_desktop && rd_ver > 0);
     const char *owner_iface = use_rd ? TR_PORTAL_RD : TR_PORTAL_SC;
     s->info.remote_desktop = use_rd;
+    s->info.source_types   = source_types;
 
     char htok[64], stok[64], req_path[256];
     dbus_uint32_t code = 99;
@@ -464,8 +537,8 @@ static bool portal_open_once(tr_portal_session_t *s, bool want_remote_desktop,
     dbus_message_iter_append_basic(&it, DBUS_TYPE_OBJECT_PATH, &sh);
     dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &dict);
     dict_add_str(&dict, "handle_token", htok);
-    dict_add_u32(&dict, "types", 1u); /* Monitor */
-    dict_add_bool(&dict, "multiple", FALSE);
+    dict_add_u32(&dict, "types", source_types);
+    dict_add_bool(&dict, "multiple", multiple ? TRUE : FALSE);
     if (send_cursor) {
         dict_add_u32(&dict, "cursor_mode", want_cursor);
     }
@@ -516,51 +589,37 @@ static bool portal_open_once(tr_portal_session_t *s, bool want_remote_desktop,
         return false;
     }
 
-    /* Persist rotated restore_token immediately */
+    /* Persist rotated restore_token immediately (preserving the sibling token) */
     if (s->restore_token[0]) {
         tr_portal_store_t st;
-        memset(&st, 0, sizeof(st));
+        (void)tr_portal_store_load(&st);
         tr_portal_resolve_app_id(st.app_id, sizeof(st.app_id));
-        snprintf(st.restore_token, sizeof(st.restore_token), "%s", s->restore_token);
-        if (s->info.logical_w > 0 && s->info.logical_h > 0) {
-            st.has_geometry = true;
-            st.pos_x = s->info.pos_x;
-            st.pos_y = s->info.pos_y;
-            st.logical_w = s->info.logical_w;
-            st.logical_h = s->info.logical_h;
+        if (source_types == TR_PORTAL_SOURCE_VIRTUAL) {
+            snprintf(st.virtual_restore_token, sizeof(st.virtual_restore_token),
+                     "%s", s->restore_token);
+        } else {
+            snprintf(st.restore_token, sizeof(st.restore_token), "%s", s->restore_token);
+            if (s->info.logical_w > 0 && s->info.logical_h > 0) {
+                st.has_geometry = true;
+                st.pos_x = s->info.pos_x;
+                st.pos_y = s->info.pos_y;
+                st.logical_w = s->info.logical_w;
+                st.logical_h = s->info.logical_h;
+            }
         }
         (void)tr_portal_store_save(&st);
     }
 
     /* 5. OpenPipeWireRemote */
-    m = dbus_message_new_method_call(TR_PORTAL_DEST, TR_PORTAL_PATH, TR_PORTAL_SC, "OpenPipeWireRemote");
-    if (!m) return false;
-    dbus_message_iter_init_append(m, &it);
-    dbus_message_iter_append_basic(&it, DBUS_TYPE_OBJECT_PATH, &sh);
-    dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &dict);
-    dbus_message_iter_close_container(&it, &dict);
-
-    DBusError err;
-    dbus_error_init(&err);
-    DBusMessage *reply = dbus_connection_send_with_reply_and_block(s->bus, m, 10000, &err);
-    dbus_message_unref(m);
-    if (!reply) {
-        fprintf(stderr, "[portal] OpenPipeWireRemote failed: %s\n", err.message ? err.message : "unknown");
-        dbus_error_free(&err);
+    int fd = open_pw_remote_locked(s);
+    if (fd < 0) {
         return false;
     }
-    int fd = -1;
-    if (!dbus_message_get_args(reply, &err, DBUS_TYPE_UNIX_FD, &fd, DBUS_TYPE_INVALID) || fd < 0) {
-        fprintf(stderr, "[portal] OpenPipeWireRemote invalid fd: %s\n", err.message ? err.message : "unknown");
-        dbus_error_free(&err);
-        dbus_message_unref(reply);
-        return false;
-    }
-    dbus_message_unref(reply);
     s->pw_fd = fd;
 
-    fprintf(stderr, "[portal] session ready: rd=%d node=%u logical=%dx%d pos=(%d,%d) cursor=%s token=%s\n",
-            s->info.remote_desktop ? 1 : 0, s->info.node_id,
+    fprintf(stderr,
+            "[portal] session ready: rd=%d src=0x%x streams=%d node=%u logical=%dx%d pos=(%d,%d) cursor=%s token=%s\n",
+            s->info.remote_desktop ? 1 : 0, source_types, s->info.stream_count, s->info.node_id,
             s->info.logical_w, s->info.logical_h, s->info.pos_x, s->info.pos_y,
             s->info.cursor_embedded ? "embedded" : "hidden",
             s->restore_token[0] ? "saved" : "none");
@@ -579,17 +638,23 @@ static void close_session_handle_locked(tr_portal_session_t *s) {
     s->session_handle[0] = '\0';
 }
 
-tr_portal_session_t *tr_portal_session_open(bool want_remote_desktop,
-                                            bool show_cursor,
-                                            bool force_reprompt,
-                                            int consent_timeout_sec) {
+tr_portal_session_t *tr_portal_session_open_ex(uint32_t source_types,
+                                               bool want_remote_desktop,
+                                               bool show_cursor,
+                                               bool multiple,
+                                               bool force_reprompt,
+                                               int consent_timeout_sec) {
     pthread_once(&g_dbus_threads_once, init_dbus_threads);
+    if (source_types == 0) source_types = TR_PORTAL_SOURCE_MONITOR;
 
     tr_portal_store_t stored;
     memset(&stored, 0, sizeof(stored));
     if (!force_reprompt) {
         (void)tr_portal_store_load(&stored);
     }
+    const char *saved_tok = (source_types == TR_PORTAL_SOURCE_VIRTUAL)
+                                ? stored.virtual_restore_token
+                                : stored.restore_token;
 
     tr_portal_session_t *s = (tr_portal_session_t *)calloc(1, sizeof(*s));
     if (!s) return NULL;
@@ -613,20 +678,25 @@ tr_portal_session_t *tr_portal_session_open(bool want_remote_desktop,
     register_portal_app_id(s->bus);
 
     dbus_uint32_t start_code = 99;
-    bool ok = portal_open_once(s, want_remote_desktop, show_cursor,
-                               stored.restore_token, consent_timeout_sec, &start_code);
+    bool ok = portal_open_once(s, source_types, want_remote_desktop, show_cursor,
+                               multiple, saved_tok, consent_timeout_sec, &start_code);
 
     /* If a saved restore_token was rejected (code 2 = other error, not user cancel code 1),
      * clear stale token and retry once interactively. */
-    if (!ok && stored.restore_token[0] != '\0' && start_code != 1) {
-        fprintf(stderr, "[portal] saved restore_token failed (code=%u), retrying interactive consent\n",
+    if (!ok && saved_tok[0] != '\0' && start_code != 1) {
+        fprintf(stderr, "[portal] saved %s failed (code=%u), retrying interactive consent\n",
+                (source_types == TR_PORTAL_SOURCE_VIRTUAL) ? "virtual_restore_token" : "restore_token",
                 start_code);
         close_session_handle_locked(s);
         memset(&s->info, 0, sizeof(s->info));
         s->restore_token[0] = '\0';
-        (void)tr_portal_store_clear_token();
-        ok = portal_open_once(s, want_remote_desktop, show_cursor,
-                              NULL, consent_timeout_sec, &start_code);
+        if (source_types == TR_PORTAL_SOURCE_VIRTUAL) {
+            (void)tr_portal_store_clear_virtual_token();
+        } else {
+            (void)tr_portal_store_clear_token();
+        }
+        ok = portal_open_once(s, source_types, want_remote_desktop, show_cursor,
+                              multiple, NULL, consent_timeout_sec, &start_code);
     }
 
     if (!ok) {
@@ -635,6 +705,15 @@ tr_portal_session_t *tr_portal_session_open(bool want_remote_desktop,
     }
 
     return s;
+}
+
+tr_portal_session_t *tr_portal_session_open(bool want_remote_desktop,
+                                            bool show_cursor,
+                                            bool force_reprompt,
+                                            int consent_timeout_sec) {
+    return tr_portal_session_open_ex(TR_PORTAL_SOURCE_MONITOR, want_remote_desktop,
+                                     show_cursor, false, force_reprompt,
+                                     consent_timeout_sec);
 }
 
 tr_portal_session_t *tr_portal_session_ref(tr_portal_session_t *s) {
@@ -675,6 +754,20 @@ void tr_portal_session_set_active(tr_portal_session_t *s) {
     }
 }
 
+void tr_portal_session_clear_active_if(tr_portal_session_t *s) {
+    if (!s) return;
+    pthread_mutex_lock(&g_active_mu);
+    tr_portal_session_t *prev = NULL;
+    if (g_active_session == s) {
+        prev = g_active_session;
+        g_active_session = NULL;
+    }
+    pthread_mutex_unlock(&g_active_mu);
+    if (prev) {
+        tr_portal_session_unref(prev);
+    }
+}
+
 tr_portal_session_t *tr_portal_session_acquire_active(void) {
     pthread_mutex_lock(&g_active_mu);
     tr_portal_session_t *s = g_active_session ? tr_portal_session_ref(g_active_session) : NULL;
@@ -688,11 +781,43 @@ bool tr_portal_session_info(const tr_portal_session_t *s, tr_portal_stream_info_
     return s->info.node_id != 0;
 }
 
+bool tr_portal_session_select_stream(const tr_portal_session_t *s,
+                                     const char *display_id,
+                                     tr_portal_stream_entry_t *out,
+                                     bool *out_exact) {
+    if (out_exact) *out_exact = false;
+    if (!s || !out || s->info.stream_count <= 0) return false;
+
+    tr_display_t displays[16];
+    int disp_count = tr_displays_kde_list(displays, 16);
+    if (disp_count < 0) disp_count = 0;
+
+    int idx = tr_portal_match_stream(s->info.streams, s->info.stream_count,
+                                     displays, disp_count, display_id, out_exact);
+    if (idx < 0 || idx >= s->info.stream_count) {
+        return false;
+    }
+    *out = s->info.streams[idx];
+    return out->node_id != 0;
+}
+
+int tr_portal_session_open_pw_fd(tr_portal_session_t *s) {
+    if (!s || atomic_load(&s->closed)) return -1;
+    pthread_mutex_lock(&s->dbus_mu);
+    int fd = open_pw_remote_locked(s);
+    pthread_mutex_unlock(&s->dbus_mu);
+    return fd;
+}
+
 int tr_portal_session_take_pw_fd(tr_portal_session_t *s) {
     if (!s) return -1;
     pthread_mutex_lock(&s->dbus_mu);
     int fd = s->pw_fd;
-    s->pw_fd = -1;
+    if (fd >= 0) {
+        s->pw_fd = -1;
+    } else {
+        fd = open_pw_remote_locked(s);
+    }
     pthread_mutex_unlock(&s->dbus_mu);
     return fd;
 }
@@ -901,12 +1026,184 @@ int tr_portal_session_notify_key(tr_portal_session_t *s, int32_t evdev_keycode, 
     return ok ? 0 : -1;
 }
 
+static bool display_in_list(const tr_display_t *list, int count, const char *id) {
+    for (int i = 0; i < count; ++i) {
+        if (strcmp(list[i].id, id) == 0) return true;
+    }
+    return false;
+}
+
+static void apply_kscreen_virtual_mode(const char *name, int width, int height,
+                                       int fps, float scale) {
+    if (!name || !name[0]) return;
+    if (fps <= 0) fps = 60;
+    if (scale <= 0.1f) scale = 1.0f;
+
+    char scale_arg[128];
+    snprintf(scale_arg, sizeof(scale_arg), "output.%s.scale.%.2f", name, (double)scale);
+
+    if (width > 0 && height > 0) {
+        char mode_arg[128];
+        snprintf(mode_arg, sizeof(mode_arg), "output.%s.mode.%dx%d@%d",
+                 name, width, height, fps);
+        const char *argv[] = {"kscreen-doctor", mode_arg, scale_arg, NULL};
+        int ec = -1;
+        if (tr_proc_capture(argv, 2000, 16384, false, NULL, NULL, &ec) == 0 && ec == 0) {
+            usleep(100000);
+            return;
+        }
+    }
+
+    const char *argv_scale[] = {"kscreen-doctor", scale_arg, NULL};
+    int ec = -1;
+    (void)tr_proc_capture(argv_scale, 2000, 16384, false, NULL, NULL, &ec);
+}
+
+int tr_portal_virtual_ensure(int width, int height, int fps, float scale,
+                             char *out_name, size_t out_cap) {
+    pthread_mutex_lock(&g_virtual_mu);
+    if (g_virtual_session && tr_portal_session_alive(g_virtual_session)) {
+        char existing[64];
+        snprintf(existing, sizeof(existing), "%s",
+                 g_virtual_name[0] ? g_virtual_name : "Virtual-1");
+        pthread_mutex_unlock(&g_virtual_mu);
+
+        if (width > 0 && height > 0) {
+            apply_kscreen_virtual_mode(existing, width, height, fps, scale);
+        }
+        if (out_name && out_cap > 0) {
+            snprintf(out_name, out_cap, "%s", existing);
+        }
+        return 0;
+    }
+    tr_portal_session_t *stale = g_virtual_session;
+    g_virtual_session = NULL;
+    g_virtual_name[0] = '\0';
+    pthread_mutex_unlock(&g_virtual_mu);
+
+    if (stale) {
+        tr_portal_session_unref(stale);
+    }
+
+    tr_display_t before[16];
+    int before_n = tr_displays_kde_list(before, 16);
+    if (before_n < 0) before_n = 0;
+
+    /* Pure ScreenCast VIRTUAL session: KWin creates a virtual output while session is alive.
+     * Input on virtual outputs is handled by /dev/uinput via tr_displays_kde_map_geometry(). */
+    tr_portal_session_t *vs = tr_portal_session_open_ex(
+        TR_PORTAL_SOURCE_VIRTUAL, false, true, false, false, 60);
+    if (!vs) {
+        return -1;
+    }
+
+    /* Poll briefly (up to 1s) for KWin to publish the new virtual output in KScreen */
+    char vname[64] = {0};
+    for (int attempt = 0; attempt < 20 && !vname[0]; ++attempt) {
+        tr_display_t after[16];
+        int after_n = tr_displays_kde_list(after, 16);
+        for (int i = 0; i < after_n; ++i) {
+            if (!display_in_list(before, before_n, after[i].id)) {
+                snprintf(vname, sizeof(vname), "%s", after[i].id);
+                break;
+            }
+        }
+        if (!vname[0]) {
+            /* Also match an already-present virtual output if portal reused an existing one */
+            for (int i = 0; i < after_n; ++i) {
+                if (after[i].headless) {
+                    snprintf(vname, sizeof(vname), "%s", after[i].id);
+                    break;
+                }
+            }
+        }
+        if (!vname[0]) {
+            usleep(50000);
+        }
+    }
+    if (!vname[0]) {
+        snprintf(vname, sizeof(vname), "Virtual-1");
+    }
+
+    if (width > 0 && height > 0) {
+        apply_kscreen_virtual_mode(vname, width, height, fps, scale);
+    }
+
+    pthread_mutex_lock(&g_virtual_mu);
+    tr_portal_session_t *raced = g_virtual_session;
+    g_virtual_session = vs;
+    snprintf(g_virtual_name, sizeof(g_virtual_name), "%s", vname);
+    pthread_mutex_unlock(&g_virtual_mu);
+
+    if (raced) {
+        tr_portal_session_unref(raced);
+    }
+
+    fprintf(stderr, "[portal] virtual display active: %s (node=%u)\n", vname, vs->info.node_id);
+    if (out_name && out_cap > 0) {
+        snprintf(out_name, out_cap, "%s", vname);
+    }
+    return 0;
+}
+
+int tr_portal_virtual_remove(const char *name) {
+    pthread_mutex_lock(&g_virtual_mu);
+    if (!g_virtual_session) {
+        pthread_mutex_unlock(&g_virtual_mu);
+        return -1;
+    }
+    if (name && name[0] &&
+        strcmp(name, g_virtual_name) != 0 &&
+        strcmp(name, "virtual") != 0 &&
+        strcmp(name, "TAILREMOTE") != 0) {
+        pthread_mutex_unlock(&g_virtual_mu);
+        return -1;
+    }
+    tr_portal_session_t *s = g_virtual_session;
+    char removed[64];
+    snprintf(removed, sizeof(removed), "%s", g_virtual_name);
+    g_virtual_session = NULL;
+    g_virtual_name[0] = '\0';
+    pthread_mutex_unlock(&g_virtual_mu);
+
+    tr_portal_session_unref(s);
+    fprintf(stderr, "[portal] virtual display removed: %s\n", removed);
+    return 0;
+}
+
+tr_portal_session_t *tr_portal_virtual_acquire(const char *display_id) {
+    if (!display_id || !display_id[0]) return NULL;
+    pthread_mutex_lock(&g_virtual_mu);
+    tr_portal_session_t *s = NULL;
+    if (g_virtual_session &&
+        (strcmp(display_id, g_virtual_name) == 0 ||
+         strcmp(display_id, "virtual") == 0 ||
+         strcmp(display_id, "TAILREMOTE") == 0)) {
+        if (tr_portal_session_alive(g_virtual_session)) {
+            s = tr_portal_session_ref(g_virtual_session);
+        }
+    }
+    pthread_mutex_unlock(&g_virtual_mu);
+    return s;
+}
+
 int tr_portal_session_authorize(bool force_reprompt) {
+    tr_display_t displays[16];
+    int disp_count = tr_displays_kde_list(displays, 16);
+    const char *env_multi = getenv("TAILREMOTE_PORTAL_MULTIPLE");
+    bool multiple = (disp_count > 1) || (env_multi && strcmp(env_multi, "1") == 0);
+
     printf("Requesting XDG RemoteDesktop + ScreenCast portal permission...\n");
-    printf("Please approve the desktop sharing prompt on your screen.\n");
+    if (multiple) {
+        printf("Multiple displays detected (%d) — select all monitors you want to switch between.\n",
+               disp_count);
+    } else {
+        printf("Please approve the desktop sharing prompt on your screen.\n");
+    }
     fflush(stdout);
 
-    tr_portal_session_t *s = tr_portal_session_open(true, true, force_reprompt, 120);
+    tr_portal_session_t *s = tr_portal_session_open_ex(
+        TR_PORTAL_SOURCE_MONITOR, true, true, multiple, force_reprompt, 120);
     if (!s) {
         fprintf(stderr, "Portal authorization failed or was cancelled.\n");
         return 1;
@@ -919,9 +1216,11 @@ int tr_portal_session_authorize(bool force_reprompt) {
     } else {
         printf("Portal authorized (note: compositor did not return a restore_token).\n");
     }
-    printf("  Stream node: %u (%dx%d at %d,%d)\n",
-           s->info.node_id, s->info.logical_w, s->info.logical_h,
-           s->info.pos_x, s->info.pos_y);
+    for (int i = 0; i < s->info.stream_count; ++i) {
+        const tr_portal_stream_entry_t *e = &s->info.streams[i];
+        printf("  Stream[%d]: node=%u (%dx%d at %d,%d)\n",
+               i, e->node_id, e->logical_w, e->logical_h, e->pos_x, e->pos_y);
+    }
 
     tr_portal_session_unref(s);
     return 0;

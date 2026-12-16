@@ -1,4 +1,5 @@
 #include "tr_panel_internal.h"
+#include "tr_kde_theme.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <errno.h>
@@ -136,47 +137,77 @@ static void rearm_current_watch(tr_wl_panel_t *p) {
         IN_CREATE | IN_MOVED_TO | IN_MODIFY | IN_ATTRIB | IN_DELETE);
 }
 
+static void load_panel_theme(const tr_panel_config_t *cfg, tr_omarchy_theme_t *out) {
+    memset(out, 0, sizeof(*out));
+    if (cfg && cfg->theme_path && cfg->theme_path[0]) {
+        if (!tr_omarchy_read_theme_file(cfg->theme_path, NULL, out)) {
+            (void)tr_kde_theme_parse_file(cfg->theme_path, out);
+        }
+        return;
+    }
+    if (!tr_omarchy_read_theme(out)) {
+        (void)tr_kde_theme_read(out);
+    }
+}
+
 static void init_omarchy_watch(tr_wl_panel_t *p) {
     p->inotify_fd = -1;
     p->wd_current = -1;
     p->wd_theme = -1;
 
-    if (!tr_omarchy_resolve_base(p->config_base, sizeof(p->config_base))) {
+    if (tr_omarchy_resolve_base(p->config_base, sizeof(p->config_base))) {
+        p->inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        if (p->inotify_fd < 0) return;
+        rearm_current_watch(p);
+        rearm_theme_watch(p);
         return;
     }
 
-    p->inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-    if (p->inotify_fd < 0) return;
-
-    rearm_current_watch(p);
-    rearm_theme_watch(p);
+    /* KDE Plasma fallback: watch ~/.config for atomic kdeglobals updates */
+    char kde_cfg_dir[PATH_MAX];
+    if (tr_kde_theme_config_dir(kde_cfg_dir, sizeof(kde_cfg_dir))) {
+        p->inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        if (p->inotify_fd < 0) return;
+        p->wd_current = inotify_add_watch(
+            p->inotify_fd, kde_cfg_dir,
+            IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_MODIFY);
+    }
 }
 
 static void handle_omarchy_inotify(tr_wl_panel_t *p) {
     if (p->inotify_fd < 0) return;
     char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+    bool watching_omarchy = (p->config_base[0] != '\0');
     bool changed = false;
     for (;;) {
         ssize_t n = read(p->inotify_fd, buf, sizeof(buf));
         if (n <= 0) break;
-        changed = true;
+        if (watching_omarchy) {
+            changed = true;
+        } else {
+            ssize_t off = 0;
+            while (off < n) {
+                const struct inotify_event *ev = (const struct inotify_event *)(buf + off);
+                if (ev->len > 0 && strcmp(ev->name, "kdeglobals") == 0) {
+                    changed = true;
+                }
+                off += (ssize_t)sizeof(struct inotify_event) + (ssize_t)ev->len;
+            }
+        }
     }
     if (!changed) return;
 
-    char resolved_base[PATH_MAX];
-    if (tr_omarchy_resolve_base(resolved_base, sizeof(resolved_base)) &&
-        strcmp(resolved_base, p->config_base) != 0) {
-        snprintf(p->config_base, sizeof(p->config_base), "%s", resolved_base);
-        rearm_current_watch(p);
+    if (watching_omarchy) {
+        char resolved_base[PATH_MAX];
+        if (tr_omarchy_resolve_base(resolved_base, sizeof(resolved_base)) &&
+            strcmp(resolved_base, p->config_base) != 0) {
+            snprintf(p->config_base, sizeof(p->config_base), "%s", resolved_base);
+            rearm_current_watch(p);
+        }
+        rearm_theme_watch(p);
     }
-    rearm_theme_watch(p);
     tr_omarchy_theme_t next;
-    memset(&next, 0, sizeof(next));
-    if (p->cfg.theme_path && p->cfg.theme_path[0]) {
-        (void)tr_omarchy_read_theme_file(p->cfg.theme_path, NULL, &next);
-    } else {
-        (void)tr_omarchy_read_theme(&next);
-    }
+    load_panel_theme(&p->cfg, &next);
     p->theme = next;
     tr_panel_build_palette(&p->theme, &p->pal);
     p->dirty = true;
@@ -258,11 +289,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     }
 
     /* Load initial theme + state */
-    if (p.cfg.theme_path && p.cfg.theme_path[0]) {
-        (void)tr_omarchy_read_theme_file(p.cfg.theme_path, NULL, &p.theme);
-    } else {
-        (void)tr_omarchy_read_theme(&p.theme);
-    }
+    load_panel_theme(&p.cfg, &p.theme);
     tr_panel_build_palette(&p.theme, &p.pal);
     p.state.has_ai_cli = tr_omarchy_detect_ai_cli(p.state.ai_cli_name, sizeof(p.state.ai_cli_name));
     if (p.cfg.fuzz_steps == 0 && tr_settings_load_share_tab_is_direct()) {

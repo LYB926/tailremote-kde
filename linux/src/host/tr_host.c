@@ -566,3 +566,17 @@ const char *tr_host_url(const tr_host_t *host) {
 const char *tr_host_direct_token(const tr_host_t *host) {
     return host ? host->direct_token : "";
 }
+
+int tr_host_active_connections(const tr_host_t *host) {
+    if (!host) return 0;
+    tr_host_t *h = (tr_host_t *)host;
+    int count = 0;
+    pthread_mutex_lock(&h->mu);
+    for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
+        if (h->sessions[i]) {
+            count++;
+        }
+    }
+    pthread_mutex_unlock(&h->mu);
+    return count;
+}

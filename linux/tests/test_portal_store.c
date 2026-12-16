@@ -23,8 +23,9 @@ int main(void) {
     assert(st.restore_token[0] == '\0');
     assert(strcmp(st.app_id, TR_PORTAL_DEFAULT_APP_ID) == 0);
 
-    /* Save token + geometry */
+    /* Save physical + virtual tokens + geometry */
     snprintf(st.restore_token, sizeof(st.restore_token), "tok-abc-123");
+    snprintf(st.virtual_restore_token, sizeof(st.virtual_restore_token), "vtok-xyz-789");
     st.has_geometry = true;
     st.pos_x = 0;
     st.pos_y = 0;
@@ -40,19 +41,30 @@ int main(void) {
     tr_portal_store_t loaded;
     assert(tr_portal_store_load(&loaded));
     assert(strcmp(loaded.restore_token, "tok-abc-123") == 0);
+    assert(strcmp(loaded.virtual_restore_token, "vtok-xyz-789") == 0);
     assert(loaded.has_geometry);
     assert(loaded.logical_w == 2743 && loaded.logical_h == 1543);
 
-    /* Switching app_id invalidates token from older app_id */
+    /* Switching app_id invalidates both tokens from older app_id */
     assert(setenv("TAILREMOTE_PORTAL_APP_ID", "org.tailremote.Other", 1) == 0);
     assert(tr_portal_store_load(&loaded));
     assert(loaded.restore_token[0] == '\0');
+    assert(loaded.virtual_restore_token[0] == '\0');
 
-    /* Restore default app_id and clear token */
+    /* Restore default app_id: clearing physical token preserves virtual token */
     unsetenv("TAILREMOTE_PORTAL_APP_ID");
     assert(tr_portal_store_clear_token());
     assert(tr_portal_store_load(&loaded));
     assert(loaded.restore_token[0] == '\0');
+    assert(strcmp(loaded.virtual_restore_token, "vtok-xyz-789") == 0);
+
+    /* Clearing virtual token leaves physical token untouched */
+    snprintf(loaded.restore_token, sizeof(loaded.restore_token), "tok-new-456");
+    assert(tr_portal_store_save(&loaded));
+    assert(tr_portal_store_clear_virtual_token());
+    assert(tr_portal_store_load(&loaded));
+    assert(strcmp(loaded.restore_token, "tok-new-456") == 0);
+    assert(loaded.virtual_restore_token[0] == '\0');
 
     unlink(path);
     char lock_path[520];

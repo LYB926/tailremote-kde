@@ -85,13 +85,8 @@ int tr_displays_kde_parse_json(const char *json, size_t json_len,
         int32_t h = (int32_t)tr_jv_i64(tr_jv_get(sz, "height"), 0);
         if (!name[0] || w <= 0 || h <= 0) continue;
 
-        int64_t rot = tr_jv_i64(tr_jv_get(o, "rotation"), 1);
-        /* KScreen rotation bitmask: 1=None, 2=Left(90), 4=Inverted(180), 8=Right(270) */
-        if (rot == 2 || rot == 8) {
-            int32_t tmp = w;
-            w = h;
-            h = tmp;
-        }
+        /* Note: kscreen-doctor -j top-level output.size is already post-rotation
+         * (unlike modes[].size which holds unrotated panel dimensions). */
 
         const tr_jv_t *pos = tr_jv_get(o, "pos");
         int32_t x = (int32_t)tr_jv_i64(tr_jv_get(pos, "x"), 0);

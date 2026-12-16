@@ -1,4 +1,5 @@
 #include "tr_panel_internal.h"
+#include "tr_kde_theme.h"
 
 #include <dlfcn.h>
 #include <stdio.h>
@@ -157,12 +158,13 @@ int tr_panel_render_preview(const tr_panel_config_t *cfg) {
     tr_omarchy_theme_t theme;
     memset(&theme, 0, sizeof(theme));
     if (cfg->theme_path && cfg->theme_path[0]) {
-        if (!tr_omarchy_read_theme_file(cfg->theme_path, NULL, &theme)) {
+        if (!tr_omarchy_read_theme_file(cfg->theme_path, NULL, &theme) &&
+            !tr_kde_theme_parse_file(cfg->theme_path, &theme)) {
             fprintf(stderr, "Warning: failed to parse theme file '%s', using default dark palette.\n",
                     cfg->theme_path);
         }
-    } else {
-        (void)tr_omarchy_read_theme(&theme);
+    } else if (!tr_omarchy_read_theme(&theme)) {
+        (void)tr_kde_theme_read(&theme);
     }
 
     tr_palette_t pal;

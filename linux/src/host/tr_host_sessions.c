@@ -385,7 +385,7 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
         bool hidpi = tr_jv_bool(tr_jv_get(body, "hiDPI"), false);
         tr_json_free(body);
 
-        if (w < 640 || w > 7680 || h < 480 || h > 4320) {
+        if (w < 240 || w > 7680 || h < 240 || h > 4320) {
             tailhttp_send_error(conn, 400, "Invalid display dimensions", NULL, false);
             return;
         }
@@ -469,7 +469,7 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
             bool hidpi = tr_jv_bool(tr_jv_get(body, "hiDPI"), false);
             tr_json_free(body);
 
-            if (w < 640 || w > 7680 || h < 480 || h > 4320) {
+            if (w < 240 || w > 7680 || h < 240 || h > 4320) {
                 tailhttp_send_error(conn, 400, "Invalid display dimensions", NULL, false);
                 return;
             }

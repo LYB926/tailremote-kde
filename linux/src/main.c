@@ -9,6 +9,7 @@
 #include "portal/tr_portal_store.h"
 #ifdef TAILREMOTE_HAS_PORTAL
 #include "portal/tr_portal_session.h"
+#include "tr_tray_sni.h"
 #endif
 #include "tr_tailscale.h"
 
@@ -39,6 +40,13 @@ static void on_signal(int sig) {
     (void)sig;
     g_stop = 1;
 }
+
+#ifdef TAILREMOTE_HAS_PORTAL
+static void on_tray_quit(void *userdata) {
+    (void)userdata;
+    g_stop = 1;
+}
+#endif
 
 static bool dir_has_index(const char *dir) {
     if (!dir || !dir[0]) return false;
@@ -625,12 +633,30 @@ static int cmd_up(int argc, char **argv) {
     printf("Press Ctrl+C to stop.\n");
     fflush(stdout);
 
+#ifdef TAILREMOTE_HAS_PORTAL
+    tr_tray_sni_t *tray = NULL;
+    if (tr_desktop_backend_active() == TR_BACKEND_PORTAL) {
+        tray = tr_tray_sni_start(tr_host_http_port(host), tr_host_url(host),
+                                 on_tray_quit, NULL);
+    }
+#endif
+
     struct timespec ts = { .tv_sec = 0, .tv_nsec = 200000000L };
     while (!g_stop) {
         nanosleep(&ts, NULL);
+#ifdef TAILREMOTE_HAS_PORTAL
+        if (tray) {
+            tr_tray_sni_update(tray, tr_host_url(host), tr_host_active_connections(host));
+        }
+#endif
     }
 
     printf("\nShutting down TailRemote...\n");
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (tray) {
+        tr_tray_sni_destroy(tray);
+    }
+#endif
     tr_host_destroy(host);
     return 0;
 }

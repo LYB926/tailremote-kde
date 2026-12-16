@@ -7,6 +7,9 @@
 #include "tr_displays_kde.h"
 #include "tr_json.h"
 #include "tr_proc.h"
+#ifdef TAILREMOTE_HAS_PORTAL
+#include "portal/tr_portal_session.h"
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -96,9 +99,12 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
 int tr_capture_ensure_headless(int width, int height, int fps, float scale,
                                char *out_name, size_t out_cap) {
     if (tr_desktop_backend_active() == TR_BACKEND_PORTAL) {
-        /* Phase 2 will implement Portal VIRTUAL monitor support. */
+#ifdef TAILREMOTE_HAS_PORTAL
+        return tr_portal_virtual_ensure(width, height, fps, scale, out_name, out_cap);
+#else
         (void)width; (void)height; (void)fps; (void)scale; (void)out_name; (void)out_cap;
         return -1;
+#endif
     }
     if (width <= 0)  width = 1920;
     if (height <= 0) height = 1080;
@@ -171,8 +177,12 @@ int tr_capture_ensure_headless(int width, int height, int fps, float scale,
 
 int tr_capture_remove_headless(const char *name) {
     if (tr_desktop_backend_active() == TR_BACKEND_PORTAL) {
+#ifdef TAILREMOTE_HAS_PORTAL
+        return tr_portal_virtual_remove(name);
+#else
         (void)name;
         return 0;
+#endif
     }
     const char *target = (name && name[0]) ? name : "TAILREMOTE";
     const char *argv[] = {"hyprctl", "output", "remove", target, NULL};

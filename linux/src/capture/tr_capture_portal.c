@@ -3,6 +3,7 @@
 #endif
 
 #include "tr_capture_portal.h"
+#include "tr_displays_kde.h"
 #include "portal/tr_portal_session.h"
 
 #include <pipewire/pipewire.h>
@@ -411,19 +412,76 @@ static void *portal_capture_thread(void *arg) {
     tr_capture_portal_t *cap = (tr_capture_portal_t *)arg;
 
     bool show_cursor = atomic_load(&cap->show_cursor);
-    tr_portal_session_t *portal = tr_portal_session_open(true, show_cursor, false, 90);
-    if (!portal || atomic_load(&cap->stop_req)) {
-        if (portal) tr_portal_session_unref(portal);
-        return NULL;
+    bool borrowed_virtual = false;
+    bool reused_active = false;
+    tr_portal_session_t *portal = NULL;
+    tr_portal_stream_entry_t selected;
+    memset(&selected, 0, sizeof(selected));
+
+    /* 1. If targeting an active Portal VIRTUAL display, attach to its kept-alive session. */
+    portal = tr_portal_virtual_acquire(cap->display_id);
+    if (portal) {
+        borrowed_virtual = true;
+        tr_portal_stream_info_t vinfo;
+        if (tr_portal_session_info(portal, &vinfo) && vinfo.stream_count > 0) {
+            selected = vinfo.streams[0];
+        }
     }
 
-    tr_portal_stream_info_t info;
-    if (!tr_portal_session_info(portal, &info)) {
+    /* 2. Otherwise try reusing an already-open multi-stream physical Portal session
+     *    when it unambiguously contains the requested display_id. */
+    if (!portal) {
+        tr_portal_session_t *active = tr_portal_session_acquire_active();
+        if (active && tr_portal_session_alive(active)) {
+            tr_portal_stream_info_t ainfo;
+            bool exact = false;
+            if (tr_portal_session_info(active, &ainfo) &&
+                ainfo.cursor_embedded == show_cursor &&
+                tr_portal_session_select_stream(active, cap->display_id, &selected, &exact) &&
+                exact) {
+                portal = active;
+                reused_active = true;
+            } else {
+                tr_portal_session_unref(active);
+            }
+        } else if (active) {
+            tr_portal_session_unref(active);
+        }
+    }
+
+    /* 3. Open a fresh physical monitor Portal session (request multiple=true when >1 display). */
+    if (!portal) {
+        tr_display_t displays[16];
+        int disp_count = tr_displays_kde_list(displays, 16);
+        const char *env_multi = getenv("TAILREMOTE_PORTAL_MULTIPLE");
+        bool multiple = (disp_count > 1) || (env_multi && strcmp(env_multi, "1") == 0);
+
+        portal = tr_portal_session_open_ex(TR_PORTAL_SOURCE_MONITOR, true, show_cursor,
+                                           multiple, false, 90);
+        if (!portal || atomic_load(&cap->stop_req)) {
+            if (portal) tr_portal_session_unref(portal);
+            return NULL;
+        }
+        bool exact = false;
+        if (!tr_portal_session_select_stream(portal, cap->display_id, &selected, &exact)) {
+            tr_portal_session_unref(portal);
+            return NULL;
+        }
+        if (cap->display_id[0] && !exact) {
+            fprintf(stderr,
+                    "[portal-capture] requested display '%s' did not match any portal stream; using node=%u\n",
+                    cap->display_id, selected.node_id);
+        }
+    }
+
+    if (atomic_load(&cap->stop_req) || selected.node_id == 0) {
         tr_portal_session_unref(portal);
         return NULL;
     }
 
-    int pw_fd = tr_portal_session_take_pw_fd(portal);
+    int pw_fd = (borrowed_virtual || reused_active)
+                    ? tr_portal_session_open_pw_fd(portal)
+                    : tr_portal_session_take_pw_fd(portal);
     if (pw_fd < 0) {
         tr_portal_session_unref(portal);
         return NULL;
@@ -477,7 +535,14 @@ static void *portal_capture_thread(void *arg) {
     cap->pw_stream = pw_stream;
     pthread_mutex_unlock(&cap->loop_mu);
 
-    tr_portal_session_set_active(portal);
+    if (!borrowed_virtual && !reused_active) {
+        tr_portal_session_set_active(portal);
+    }
+
+    fprintf(stderr, "[portal-capture] attaching to display='%s' node=%u (%s)\n",
+            cap->display_id[0] ? cap->display_id : "(default)",
+            selected.node_id,
+            borrowed_virtual ? "virtual" : (reused_active ? "shared" : "primary"));
 
     pw_stream_add_listener(pw_stream, &cap->stream_listener, &k_pw_stream_events, cap);
 
@@ -486,7 +551,7 @@ static void *portal_capture_thread(void *arg) {
     const struct spa_pod *params[3];
     unsigned nparams = build_enum_formats(cap, &b, params);
 
-    if (pw_stream_connect(pw_stream, PW_DIRECTION_INPUT, info.node_id,
+    if (pw_stream_connect(pw_stream, PW_DIRECTION_INPUT, selected.node_id,
                           PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS,
                           params, nparams) == 0) {
         cap->settle_timer = pw_loop_add_timer(pw_main_loop_get_loop(pw_loop),
@@ -518,7 +583,9 @@ static void *portal_capture_thread(void *arg) {
     cap->portal    = NULL;
     pthread_mutex_unlock(&cap->loop_mu);
 
-    tr_portal_session_set_active(NULL);
+    if (!borrowed_virtual && !reused_active) {
+        tr_portal_session_clear_active_if(portal);
+    }
 
     pw_stream_destroy(pw_stream);
     pw_core_disconnect(pw_core);

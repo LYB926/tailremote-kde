@@ -12,6 +12,7 @@ extern "C" {
 
 typedef struct {
     char restore_token[1024];
+    char virtual_restore_token[1024];
     char app_id[128];
     bool has_geometry;
     int32_t pos_x;
@@ -32,8 +33,11 @@ bool tr_portal_store_load(tr_portal_store_t *out);
 /* Atomically write portal.json with 0600 permissions. */
 bool tr_portal_store_save(const tr_portal_store_t *in);
 
-/* Clear stored restore_token while preserving app_id. */
+/* Clear stored physical restore_token while preserving app_id and virtual_restore_token. */
 bool tr_portal_store_clear_token(void);
+
+/* Clear stored virtual_restore_token while preserving app_id and physical restore_token. */
+bool tr_portal_store_clear_virtual_token(void);
 
 #ifdef __cplusplus
 }

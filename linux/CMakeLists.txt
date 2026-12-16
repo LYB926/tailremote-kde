@@ -102,6 +102,7 @@ set(TR_LINUX_SOURCES
   src/tr_settings.c
   src/tr_tailscale.c
   src/portal/tr_portal_store.c
+  src/portal/tr_portal_streams.c
   src/transfer/tr_transfer.c
   src/transfer/tr_transfer_clipboard.c
   ${TR_WOL_SOURCES}
@@ -135,6 +136,7 @@ set(TR_LINUX_SOURCES
   src/tr_drop_target_geometry.c
   src/tr_audio_pipewire.c
   src/tr_omarchy.c
+  src/tr_kde_theme.c
   src/panel/tr_panel_state.c
   src/panel/tr_panel_peers.c
   src/panel/tr_panel_runtime.c
@@ -196,6 +198,7 @@ if(DBUS_FOUND AND PIPEWIRE_FOUND)
     src/portal/tr_portal_session.c
     src/capture/tr_capture_portal.c
     src/tr_input_kde.c
+    src/tr_tray_sni.c
   )
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PORTAL=1)
   target_link_libraries(tailremote PRIVATE PkgConfig::DBUS)
@@ -331,6 +334,34 @@ if(BUILD_TESTING)
     $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
   )
   add_test(NAME test_portal_store COMMAND test_portal_store)
+
+  add_executable(test_kde_theme
+    tests/test_kde_theme.c
+    src/tr_kde_theme.c
+  )
+  target_include_directories(test_kde_theme PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_kde_theme PRIVATE _GNU_SOURCE)
+  target_compile_options(test_kde_theme PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  add_test(NAME test_kde_theme COMMAND test_kde_theme)
+
+  add_executable(test_portal_streams
+    tests/test_portal_streams.c
+    src/portal/tr_portal_streams.c
+  )
+  target_include_directories(test_portal_streams PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_portal_streams PRIVATE _GNU_SOURCE)
+  target_compile_options(test_portal_streams PRIVATE -Wall -Wextra -Werror)
+  target_link_libraries(test_portal_streams PRIVATE m)
+  add_test(NAME test_portal_streams COMMAND test_portal_streams)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

@@ -29,6 +29,7 @@ void tr_host_destroy(tr_host_t *host);
 uint16_t tr_host_http_port(const tr_host_t *host);
 const char *tr_host_url(const tr_host_t *host);
 const char *tr_host_direct_token(const tr_host_t *host);
+int tr_host_active_connections(const tr_host_t *host);
 
 #ifdef __cplusplus
 }

@@ -67,11 +67,17 @@ bool tr_portal_store_load(tr_portal_store_t *out) {
         snprintf(out->restore_token, sizeof(out->restore_token), "%s", tok);
     }
 
+    const char *vtok = tr_jv_str(tr_jv_get(root, "virtualRestoreToken"), "");
+    if (vtok[0]) {
+        snprintf(out->virtual_restore_token, sizeof(out->virtual_restore_token), "%s", vtok);
+    }
+
     const char *saved_app = tr_jv_str(tr_jv_get(root, "appId"), "");
     if (saved_app[0]) {
-        /* If user explicitly switched app_id, invalidate token from a different app_id */
+        /* If user explicitly switched app_id, invalidate tokens from a different app_id */
         if (strcmp(saved_app, out->app_id) != 0) {
             out->restore_token[0] = '\0';
+            out->virtual_restore_token[0] = '\0';
         }
     }
 
@@ -108,6 +114,9 @@ bool tr_portal_store_save(const tr_portal_store_t *in) {
     tr_jb_obj_begin(&jb);
     tr_jb_kv_str(&jb, "appId", app_id);
     tr_jb_kv_str(&jb, "restoreToken", in->restore_token);
+    if (in->virtual_restore_token[0]) {
+        tr_jb_kv_str(&jb, "virtualRestoreToken", in->virtual_restore_token);
+    }
     if (in->has_geometry) {
         tr_jb_kv_obj_begin(&jb, "geometry");
         tr_jb_kv_int(&jb, "x", in->pos_x);
@@ -132,7 +141,15 @@ bool tr_portal_store_save(const tr_portal_store_t *in) {
 
 bool tr_portal_store_clear_token(void) {
     tr_portal_store_t st;
-    memset(&st, 0, sizeof(st));
-    tr_portal_resolve_app_id(st.app_id, sizeof(st.app_id));
+    (void)tr_portal_store_load(&st);
+    st.restore_token[0] = '\0';
+    st.has_geometry = false;
+    return tr_portal_store_save(&st);
+}
+
+bool tr_portal_store_clear_virtual_token(void) {
+    tr_portal_store_t st;
+    (void)tr_portal_store_load(&st);
+    st.virtual_restore_token[0] = '\0';
     return tr_portal_store_save(&st);
 }
