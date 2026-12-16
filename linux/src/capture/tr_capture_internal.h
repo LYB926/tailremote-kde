@@ -67,6 +67,7 @@ typedef struct {
 } dmabuf_buf_t;
 
 struct tr_capture {
+    void        *portal_impl;
     char         display_id[64];
     int          target_fps;
     tr_frame_cb  on_frame;

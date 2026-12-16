@@ -309,6 +309,11 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         snprintf(ip_storage[ip_count], 64, "%s", ts_ipv4);
         host_ips[ip_count] = ip_storage[ip_count];
         ip_count++;
+        if (host->cfg.allow_local_offer && ip_count < 8) {
+            snprintf(ip_storage[ip_count], 64, "127.0.0.1");
+            host_ips[ip_count] = ip_storage[ip_count];
+            ip_count++;
+        }
     } else {
         size_t n = tr_tailscale_local_ipv4s(ip_storage, 7);
         for (size_t i = 0; i < n; ++i) {

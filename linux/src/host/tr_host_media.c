@@ -1,9 +1,11 @@
 #include "tr_host_internal.h"
+#include "tr_input_evdev.h"
 #include "transfer_pacer.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static uint16_t read_le16(const uint8_t *p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
@@ -162,6 +164,11 @@ static void on_rtc_request_keyframe(void *userdata) {
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s) return;
     atomic_store(&s->force_idr, true);
+    pthread_mutex_lock(&s->media_mu);
+    if (s->cap && !atomic_load(&s->tearing_down)) {
+        tr_capture_request_settle(s->cap);
+    }
+    pthread_mutex_unlock(&s->media_mu);
 }
 
 static void on_rtc_target_bitrate(void *userdata, uint32_t bitrate_bps) {
@@ -191,6 +198,51 @@ static void on_rtc_datachannel_open(void *userdata, const char *label) {
     if (strcmp(label, "input") == 0) {
         const char *msg = "{\"type\":\"cursor-embedded\",\"embedded\":false}";
         tailrtc_send_datachannel(s->rtc, msg, strlen(msg));
+    }
+}
+
+static void handle_text_input(tr_input_t *in, const char *text) {
+    if (!in || !text || !text[0]) return;
+
+    bool all_ascii = true;
+    for (const unsigned char *p = (const unsigned char *)text; *p; ++p) {
+        const char *code = NULL;
+        bool shift = false;
+        if (*p >= 0x80 || !tr_ascii_to_dom_code((char)*p, &code, &shift)) {
+            all_ascii = false;
+            break;
+        }
+    }
+
+    if (all_ascii) {
+        for (const char *p = text; *p; ++p) {
+            if (*p == '\r' && p[1] == '\n') {
+                continue;
+            }
+            const char *code = NULL;
+            bool shift = false;
+            if (!tr_ascii_to_dom_code(*p, &code, &shift)) continue;
+            uint8_t mods = shift ? TR_MOD_SHIFT : 0;
+            if (shift) {
+                tr_input_key(in, "ShiftLeft", true, TR_MOD_SHIFT);
+            }
+            tr_input_key(in, code, true, mods);
+            tr_input_key(in, code, false, mods);
+            if (shift) {
+                tr_input_key(in, "ShiftLeft", false, 0);
+            }
+        }
+        return;
+    }
+
+    /* Non-ASCII UTF-8 (e.g. CJK / emoji from mobile IME): paste via Wayland clipboard + Ctrl+V */
+    if (tr_clipboard_write("text/plain;charset=utf-8",
+                           (const uint8_t *)text, strlen(text)) == 0) {
+        usleep(20000);
+        tr_input_key(in, "ControlLeft", true, TR_MOD_CTRL);
+        tr_input_key(in, "KeyV", true, TR_MOD_CTRL);
+        tr_input_key(in, "KeyV", false, TR_MOD_CTRL);
+        tr_input_key(in, "ControlLeft", false, 0);
     }
 }
 
@@ -225,6 +277,11 @@ static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
         uint8_t mods = (uint8_t)tr_jv_i64(tr_jv_get(root, "modifiers"), 0);
         if (code[0]) {
             tr_input_key(in, code, strcmp(action, "down") == 0, mods);
+        }
+    } else if (strcmp(type, "text") == 0 && in) {
+        const char *text = tr_jv_str(tr_jv_get(root, "text"), "");
+        if (text[0]) {
+            handle_text_input(in, text);
         }
     }
     tr_json_free(root);

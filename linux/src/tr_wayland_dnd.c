@@ -1,4 +1,5 @@
 #include "tr_wayland_dnd_internal.h"
+#include "tr_desktop_backend.h"
 #include "tr_proc.h"
 static pthread_mutex_t g_dnd_mu = PTHREAD_MUTEX_INITIALIZER;
 
@@ -206,6 +207,10 @@ tr_wl_dnd_result_t tr_wayland_dnd_drop(double norm_x, double norm_y,
     if (norm_x > 1.0) norm_x = 1.0;
     if (norm_y < 0.0) norm_y = 0.0;
     if (norm_y > 1.0) norm_y = 1.0;
+
+    if (tr_desktop_backend_active() == TR_BACKEND_PORTAL) {
+        return TR_WL_DND_UNAVAILABLE;
+    }
 
     dnd_ctx_t *ctx = (dnd_ctx_t *)calloc(1, sizeof(*ctx));
     if (!ctx) {

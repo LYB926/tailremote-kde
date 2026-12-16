@@ -3,6 +3,10 @@
 #endif
 
 #include "tr_capture_internal.h"
+#include "tr_desktop_backend.h"
+#ifdef TAILREMOTE_HAS_PORTAL
+#include "tr_capture_portal.h"
+#endif
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 
 #include <errno.h>
@@ -384,6 +388,24 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
         return NULL;
     }
 
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (tr_desktop_backend_active() == TR_BACKEND_PORTAL) {
+        tr_capture_t *cap = (tr_capture_t *)calloc(1, sizeof(*cap));
+        if (!cap) {
+            return NULL;
+        }
+        cap->drm_fd = -1;
+        cap->wake_fd = -1;
+        cap->portal_impl = tr_capture_portal_create(display_id, target_fps,
+                                                    on_frame, on_cursor, userdata);
+        if (!cap->portal_impl) {
+            free(cap);
+            return NULL;
+        }
+        return cap;
+    }
+#endif
+
     tr_capture_t *cap = (tr_capture_t *)calloc(1, sizeof(*cap));
     if (!cap) {
         return NULL;
@@ -424,7 +446,15 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
 }
 
 int tr_capture_start(tr_capture_t *cap) {
-    if (!cap || cap->started) {
+    if (!cap) {
+        return -1;
+    }
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (cap->portal_impl) {
+        return tr_capture_portal_start((tr_capture_portal_t *)cap->portal_impl);
+    }
+#endif
+    if (cap->started) {
         return -1;
     }
     tr_capture_wake_dpms();
@@ -440,7 +470,16 @@ int tr_capture_start(tr_capture_t *cap) {
 }
 
 void tr_capture_stop(tr_capture_t *cap) {
-    if (!cap || !cap->started) {
+    if (!cap) {
+        return;
+    }
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (cap->portal_impl) {
+        tr_capture_portal_stop((tr_capture_portal_t *)cap->portal_impl);
+        return;
+    }
+#endif
+    if (!cap->started) {
         return;
     }
     atomic_store(&cap->stop_req, true);
@@ -455,6 +494,12 @@ void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
     if (!cap) {
         return;
     }
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (cap->portal_impl) {
+        tr_capture_portal_set_show_cursor((tr_capture_portal_t *)cap->portal_impl, show);
+        return;
+    }
+#endif
     bool changed = (atomic_exchange(&cap->show_cursor, show) != show);
     tr_capture_sync_cursor_hide(cap);
     if (changed) {
@@ -467,6 +512,12 @@ void tr_capture_disable_dmabuf(tr_capture_t *cap) {
     if (!cap) {
         return;
     }
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (cap->portal_impl) {
+        tr_capture_portal_disable_dmabuf((tr_capture_portal_t *)cap->portal_impl);
+        return;
+    }
+#endif
     if (!atomic_exchange(&cap->dmabuf_disabled, true)) {
         atomic_store(&cap->cursor_dirty, true);
         wake_capture_thread(cap);
@@ -477,6 +528,12 @@ void tr_capture_request_settle(tr_capture_t *cap) {
     if (!cap) {
         return;
     }
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (cap->portal_impl) {
+        tr_capture_portal_request_settle((tr_capture_portal_t *)cap->portal_impl);
+        return;
+    }
+#endif
     atomic_store(&cap->settle_req, true);
     wake_capture_thread(cap);
 }
@@ -485,6 +542,14 @@ void tr_capture_destroy(tr_capture_t *cap) {
     if (!cap) {
         return;
     }
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (cap->portal_impl) {
+        tr_capture_portal_destroy((tr_capture_portal_t *)cap->portal_impl);
+        cap->portal_impl = NULL;
+        free(cap);
+        return;
+    }
+#endif
     tr_capture_stop(cap);
     tr_capture_release_cursor_hide(cap);
     if (cap->wake_fd >= 0) {

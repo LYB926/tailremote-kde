@@ -17,6 +17,8 @@ pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
+pkg_check_modules(DBUS QUIET IMPORTED_TARGET dbus-1)
+pkg_check_modules(LIBEI QUIET IMPORTED_TARGET libei-1.0)
 
 set(TR_WL_GENERATED_HDRS "")
 set(TR_WL_GENERATED_SRCS "")
@@ -94,10 +96,12 @@ set(TR_WOL_SOURCES
 )
 
 set(TR_LINUX_SOURCES
+  src/tr_desktop_backend.c
   src/tr_json.c
   src/tr_proc.c
   src/tr_settings.c
   src/tr_tailscale.c
+  src/portal/tr_portal_store.c
   src/transfer/tr_transfer.c
   src/transfer/tr_transfer_clipboard.c
   ${TR_WOL_SOURCES}
@@ -110,6 +114,7 @@ set(TR_LINUX_SOURCES
   src/host/tr_host_transfer.c
   src/capture/tr_capture_hypr.c
   src/capture/tr_capture_displays.c
+  src/capture/tr_displays_kde.c
   src/capture/tr_capture_wayland.c
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
@@ -119,6 +124,8 @@ set(TR_LINUX_SOURCES
   src/encoder/tr_vaapi_bitstream.c
   src/encoder/tr_vaapi_buffers.c
   src/encoder/tr_encoder.c
+  src/tr_input_evdev.c
+  src/tr_input_uinput.c
   src/tr_input_wayland.c
   src/tr_input_keyboard.c
   src/tr_clipboard_wayland.c
@@ -183,6 +190,19 @@ target_link_libraries(tailremote PRIVATE
 if(PIPEWIRE_FOUND)
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
   target_link_libraries(tailremote PRIVATE PkgConfig::PIPEWIRE)
+endif()
+if(DBUS_FOUND AND PIPEWIRE_FOUND)
+  target_sources(tailremote PRIVATE
+    src/portal/tr_portal_session.c
+    src/capture/tr_capture_portal.c
+    src/tr_input_kde.c
+  )
+  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PORTAL=1)
+  target_link_libraries(tailremote PRIVATE PkgConfig::DBUS)
+  if(LIBEI_FOUND)
+    target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_LIBEI=1)
+    target_link_libraries(tailremote PRIVATE PkgConfig::LIBEI)
+  endif()
 endif()
 
 include(CTest)
@@ -266,6 +286,51 @@ if(BUILD_TESTING)
     pthread
   )
   add_test(NAME test_tailhttp_guards COMMAND test_tailhttp_guards)
+
+  add_executable(test_desktop_backend
+    tests/test_desktop_backend.c
+    src/tr_desktop_backend.c
+  )
+  target_include_directories(test_desktop_backend PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_desktop_backend PRIVATE _GNU_SOURCE)
+  target_compile_options(test_desktop_backend PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME test_desktop_backend COMMAND test_desktop_backend)
+
+  add_executable(test_displays_kde
+    tests/test_displays_kde.c
+    src/capture/tr_displays_kde.c
+    src/tr_json.c
+    src/tr_proc.c
+  )
+  target_include_directories(test_displays_kde PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_displays_kde PRIVATE _GNU_SOURCE)
+  target_compile_options(test_displays_kde PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_displays_kde PRIVATE PkgConfig::WAYLAND_CLIENT m)
+  add_test(NAME test_displays_kde COMMAND test_displays_kde)
+
+  add_executable(test_portal_store
+    tests/test_portal_store.c
+    src/portal/tr_portal_store.c
+    src/tr_settings.c
+    src/tr_json.c
+  )
+  target_include_directories(test_portal_store PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_portal_store PRIVATE _GNU_SOURCE)
+  target_compile_options(test_portal_store PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  add_test(NAME test_portal_store COMMAND test_portal_store)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

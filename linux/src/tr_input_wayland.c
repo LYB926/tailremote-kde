@@ -1,12 +1,13 @@
 #include "tr_input_wayland_internal.h"
-/* Linux evdev mouse button codes (<linux/input-event-codes.h>) */
-enum {
-    TR_BTN_LEFT   = 0x110,
-    TR_BTN_RIGHT  = 0x111,
-    TR_BTN_MIDDLE = 0x112,
-    TR_BTN_SIDE   = 0x113,
-    TR_BTN_EXTRA  = 0x114,
-};
+#include "tr_desktop_backend.h"
+#include "tr_input_evdev.h"
+#ifdef TAILREMOTE_HAS_PORTAL
+#include "tr_input_kde.h"
+#endif
+
+static uint32_t dom_button_to_evdev(uint32_t button_index) {
+    return tr_dom_button_to_evdev(button_index);
+}
 
 static void destroy_output_proxy(tr_input_output_t *e) {
     if (!e || !e->output) {
@@ -28,17 +29,6 @@ uint32_t tr_input_now_ms(void) {
         return 0;
     }
     return (uint32_t)((uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL);
-}
-
-static uint32_t dom_button_to_evdev(uint32_t button_index) {
-    switch (button_index) {
-    case 0: return TR_BTN_LEFT;
-    case 1: return TR_BTN_MIDDLE;
-    case 2: return TR_BTN_RIGHT;
-    case 3: return TR_BTN_SIDE;
-    case 4: return TR_BTN_EXTRA;
-    default: return 0;
-    }
 }
 
 static void output_handle_geometry(void *data, struct wl_output *o, int32_t x, int32_t y,
@@ -289,6 +279,17 @@ tr_input_t *tr_input_create_for_display(const char *display_id) {
         return NULL;
     }
 
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (tr_desktop_backend_active() == TR_BACKEND_PORTAL) {
+        in->portal_impl = tr_input_kde_create(display_id);
+        if (!in->portal_impl) {
+            free(in);
+            return NULL;
+        }
+        return in;
+    }
+#endif
+
     if (display_id && display_id[0]) {
         snprintf(in->target_output_name, sizeof(in->target_output_name), "%s", display_id);
     }
@@ -342,6 +343,12 @@ void tr_input_set_output(tr_input_t *in, const char *display_id) {
     if (!in) {
         return;
     }
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (in->portal_impl) {
+        tr_input_kde_set_output((tr_input_kde_t *)in->portal_impl, display_id);
+        return;
+    }
+#endif
 
     pthread_mutex_lock(&in->lock);
     if (display_id && display_id[0]) {
@@ -361,6 +368,14 @@ void tr_input_destroy(tr_input_t *in) {
     if (!in) {
         return;
     }
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (in->portal_impl) {
+        tr_input_kde_destroy((tr_input_kde_t *)in->portal_impl);
+        in->portal_impl = NULL;
+        free(in);
+        return;
+    }
+#endif
 
     tr_input_release_all(in);
 
@@ -428,6 +443,12 @@ void tr_input_mouse_move(tr_input_t *in, double norm_x, double norm_y) {
     if (!in) {
         return;
     }
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (in->portal_impl) {
+        tr_input_kde_mouse_move((tr_input_kde_t *)in->portal_impl, norm_x, norm_y);
+        return;
+    }
+#endif
 
     if (!isfinite(norm_x)) norm_x = 0.0;
     if (!isfinite(norm_y)) norm_y = 0.0;
@@ -453,6 +474,12 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
     if (!in || button_index > 4u) {
         return;
     }
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (in->portal_impl) {
+        tr_input_kde_mouse_button((tr_input_kde_t *)in->portal_impl, button_index, down);
+        return;
+    }
+#endif
 
     const uint32_t code = dom_button_to_evdev(button_index);
     if (code == 0) {
@@ -483,6 +510,12 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
     if (!in) {
         return;
     }
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (in->portal_impl) {
+        tr_input_kde_mouse_wheel((tr_input_kde_t *)in->portal_impl, dx, dy);
+        return;
+    }
+#endif
 
     if (!isfinite(dx)) dx = 0.0;
     if (!isfinite(dy)) dy = 0.0;
@@ -520,6 +553,12 @@ void tr_input_release_all(tr_input_t *in) {
     if (!in) {
         return;
     }
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (in->portal_impl) {
+        tr_input_kde_release_all((tr_input_kde_t *)in->portal_impl);
+        return;
+    }
+#endif
 
     pthread_mutex_lock(&in->lock);
     if (in->display) {
@@ -569,6 +608,12 @@ void tr_input_set_idle_inhibit(tr_input_t *in, bool active) {
     if (!in) {
         return;
     }
+#ifdef TAILREMOTE_HAS_PORTAL
+    if (in->portal_impl) {
+        tr_input_kde_set_idle_inhibit((tr_input_kde_t *)in->portal_impl, active);
+        return;
+    }
+#endif
 
     pthread_mutex_lock(&in->lock);
     if (in->display && in->idle_mgr && in->compositor) {

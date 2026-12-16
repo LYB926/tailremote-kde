@@ -54,6 +54,7 @@ typedef struct tr_input_output {
 } tr_input_output_t;
 
 struct tr_input {
+    void *portal_impl;
     pthread_mutex_t lock;
 
     struct wl_display *display;

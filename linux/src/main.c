@@ -1,9 +1,15 @@
 #include "tr_capture.h"
+#include "tr_desktop_backend.h"
 #include "tr_encoder.h"
 #include "host/tr_host.h"
+#include "tr_input_uinput.h"
 #include "tr_json.h"
 #include "tr_omarchy.h"
 #include "panel/tr_panel.h"
+#include "portal/tr_portal_store.h"
+#ifdef TAILREMOTE_HAS_PORTAL
+#include "portal/tr_portal_session.h"
+#endif
 #include "tr_tailscale.h"
 
 #include <arpa/inet.h>
@@ -66,7 +72,8 @@ static void print_help(void) {
         "  tailremote                  Open the native Wayland Hub UI (or 'up' when headless)\n"
         "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
         "  tailremote up [options]     Start the TailRemote host server\n"
-        "  tailremote status           Show Tailscale, display, encoder, and Omarchy status\n"
+        "  tailremote authorize        Pre-authorize XDG RemoteDesktop/ScreenCast portal\n"
+        "  tailremote status           Show Tailscale, display, encoder, and desktop status\n"
         "  tailremote --version, -v    Print version\n"
         "  tailremote --help, -h       Show this help\n\n"
         "Options for 'panel':\n"
@@ -276,8 +283,17 @@ static void print_local_diagnostics(void) {
 
     const char *pw_state = probe_pipewire_state();
     bool has_wl_clip = has_executable_in_path("wl-copy") && has_executable_in_path("wl-paste");
-    printf("Subsystems: pipewire=%s, wl-clipboard=%s\n",
-           pw_state, has_wl_clip ? "ok" : "missing");
+    tr_desktop_backend_t backend = tr_desktop_backend_active();
+    printf("Subsystems: backend=%s, pipewire=%s, wl-clipboard=%s, uinput=%s\n",
+           tr_desktop_backend_name(backend), pw_state,
+           has_wl_clip ? "ok" : "missing",
+           tr_uinput_available() ? "rw" : "unavailable");
+    if (backend == TR_BACKEND_PORTAL) {
+        tr_portal_store_t pst;
+        bool has_tok = tr_portal_store_load(&pst) && pst.restore_token[0] != '\0';
+        printf("Portal:     app_id=%s, restore_token=%s\n",
+               pst.app_id, has_tok ? "saved" : "none (run `tailremote authorize`)");
+    }
     printf("Logs:       journalctl --user -u tailremote-host.service -n 50 --no-pager\n");
 }
 
@@ -351,6 +367,9 @@ static const char *detect_platform_tag(const tr_jv_t *status_root) {
     }
     if (detect_hyprland()) {
         return "linux/hyprland";
+    }
+    if (tr_desktop_is_kde()) {
+        return "linux/kde";
     }
     return "linux/wayland";
 }
@@ -684,6 +703,30 @@ static int cmd_panel(int argc, char **argv) {
     return tr_panel_run(&cfg);
 }
 
+static int cmd_authorize(int argc, char **argv) {
+    bool force = false;
+    for (int i = 0; i < argc; ++i) {
+        if (strcmp(argv[i], "--force") == 0 || strcmp(argv[i], "-f") == 0) {
+            force = true;
+        } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+            printf("Usage: tailremote authorize [--force]\n\n"
+                   "Pre-authorize the XDG RemoteDesktop/ScreenCast portal locally and persist\n"
+                   "the restore token so remote viewers can connect without re-prompting.\n");
+            return 0;
+        } else {
+            fprintf(stderr, "Unknown option: %s\n", argv[i]);
+            return 1;
+        }
+    }
+#ifdef TAILREMOTE_HAS_PORTAL
+    return tr_portal_session_authorize(force);
+#else
+    (void)force;
+    fprintf(stderr, "Portal backend was not compiled into this binary (missing dbus-1 or libpipewire).\n");
+    return 1;
+#endif
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         const char *wl = getenv("WAYLAND_DISPLAY");
@@ -702,6 +745,9 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[1], "status") == 0) {
         return cmd_status(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "authorize") == 0) {
+        return cmd_authorize(argc - 2, argv + 2);
     }
     if (strcmp(argv[1], "panel") == 0) {
         return cmd_panel(argc - 2, argv + 2);
