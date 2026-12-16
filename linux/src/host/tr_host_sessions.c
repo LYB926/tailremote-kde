@@ -395,7 +395,8 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
 
         char out_name[64] = {0};
         pthread_mutex_lock(&host->vdisp_mu);
-        int ensure_rc = tr_capture_ensure_headless(pw, ph, 60, scale, out_name, sizeof(out_name));
+        int ensure_rc = tr_capture_ensure_headless(pw, ph, 60, scale, host->cfg.headless,
+                                                   out_name, sizeof(out_name));
         if (ensure_rc != 0) {
             pthread_mutex_unlock(&host->vdisp_mu);
             tailhttp_send_error(conn, 500, "Could not create headless virtual display.", NULL, false);
@@ -479,7 +480,8 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
 
             char out_name[64] = {0};
             pthread_mutex_lock(&host->vdisp_mu);
-            if (tr_capture_ensure_headless(pw, ph, 60, scale, out_name, sizeof(out_name)) != 0) {
+            if (tr_capture_ensure_headless(pw, ph, 60, scale, host->cfg.headless,
+                                           out_name, sizeof(out_name)) != 0) {
                 pthread_mutex_unlock(&host->vdisp_mu);
                 tailhttp_send_error(conn, 422, "Could not apply display mode.", NULL, false);
                 return;

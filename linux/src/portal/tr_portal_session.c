@@ -404,9 +404,10 @@ static int open_pw_remote_locked(tr_portal_session_t *s) {
 
 static bool portal_open_once(tr_portal_session_t *s, uint32_t source_types,
                              bool want_remote_desktop, bool show_cursor,
-                             bool multiple, const char *restore_tok,
-                             int consent_timeout_sec, dbus_uint32_t *out_start_code) {
+                             bool multiple, bool force_reprompt, int consent_timeout_sec,
+                             dbus_uint32_t *out_start_code, bool *used_restore_token) {
     if (out_start_code) *out_start_code = 99;
+    if (used_restore_token) *used_restore_token = false;
     if (source_types == 0) source_types = TR_PORTAL_SOURCE_MONITOR;
 
     uint32_t rd_ver = want_remote_desktop ? get_portal_u32_prop(s->bus, TR_PORTAL_RD, "version") : 0;
@@ -428,6 +429,15 @@ static bool portal_open_once(tr_portal_session_t *s, uint32_t source_types,
     const char *owner_iface = use_rd ? TR_PORTAL_RD : TR_PORTAL_SC;
     s->info.remote_desktop = use_rd;
     s->info.source_types   = source_types;
+
+    /* Virtual RemoteDesktop sessions use KDE pre-authorization, not ScreenCast tokens. */
+    bool persist = !(use_rd && source_types == TR_PORTAL_SOURCE_VIRTUAL);
+    tr_portal_store_t stored;
+    const char *restore_tok = NULL;
+    if (persist && !force_reprompt && tr_portal_store_load(&stored)) {
+        restore_tok = source_types == TR_PORTAL_SOURCE_VIRTUAL
+                          ? stored.virtual_restore_token : stored.restore_token;
+    }
 
     char htok[64], stok[64], req_path[256];
     dbus_uint32_t code = 99;
@@ -505,10 +515,11 @@ static bool portal_open_once(tr_portal_session_t *s, uint32_t source_types,
         dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &dict);
         dict_add_str(&dict, "handle_token", htok);
         dict_add_u32(&dict, "types", 3u); /* keyboard (1) | pointer (2) */
-        if (rd_ver >= 2) {
+        if (persist && rd_ver >= 2) {
             dict_add_u32(&dict, "persist_mode", 2u);
             if (restore_tok && restore_tok[0]) {
                 dict_add_str(&dict, "restore_token", restore_tok);
+                if (used_restore_token) *used_restore_token = true;
             }
         }
         dbus_message_iter_close_container(&it, &dict);
@@ -546,6 +557,7 @@ static bool portal_open_once(tr_portal_session_t *s, uint32_t source_types,
         dict_add_u32(&dict, "persist_mode", 2u);
         if (restore_tok && restore_tok[0]) {
             dict_add_str(&dict, "restore_token", restore_tok);
+            if (used_restore_token) *used_restore_token = true;
         }
     }
     dbus_message_iter_close_container(&it, &dict);
@@ -583,6 +595,7 @@ static bool portal_open_once(tr_portal_session_t *s, uint32_t source_types,
 
     parse_start_results(resp, s);
     dbus_message_unref(resp);
+    if (!persist) s->restore_token[0] = '\0';
 
     if (s->info.node_id == 0) {
         fprintf(stderr, "[portal] Start returned no PipeWire node_id\n");
@@ -647,15 +660,6 @@ tr_portal_session_t *tr_portal_session_open_ex(uint32_t source_types,
     pthread_once(&g_dbus_threads_once, init_dbus_threads);
     if (source_types == 0) source_types = TR_PORTAL_SOURCE_MONITOR;
 
-    tr_portal_store_t stored;
-    memset(&stored, 0, sizeof(stored));
-    if (!force_reprompt) {
-        (void)tr_portal_store_load(&stored);
-    }
-    const char *saved_tok = (source_types == TR_PORTAL_SOURCE_VIRTUAL)
-                                ? stored.virtual_restore_token
-                                : stored.restore_token;
-
     tr_portal_session_t *s = (tr_portal_session_t *)calloc(1, sizeof(*s));
     if (!s) return NULL;
     atomic_init(&s->refcount, 1);
@@ -678,12 +682,13 @@ tr_portal_session_t *tr_portal_session_open_ex(uint32_t source_types,
     register_portal_app_id(s->bus);
 
     dbus_uint32_t start_code = 99;
+    bool used_restore_token;
     bool ok = portal_open_once(s, source_types, want_remote_desktop, show_cursor,
-                               multiple, saved_tok, consent_timeout_sec, &start_code);
+                               multiple, force_reprompt, consent_timeout_sec, &start_code, &used_restore_token);
 
     /* If a saved restore_token was rejected (code 2 = other error, not user cancel code 1),
      * clear stale token and retry once interactively. */
-    if (!ok && saved_tok[0] != '\0' && start_code != 1) {
+    if (!ok && used_restore_token && start_code != 1) {
         fprintf(stderr, "[portal] saved %s failed (code=%u), retrying interactive consent\n",
                 (source_types == TR_PORTAL_SOURCE_VIRTUAL) ? "virtual_restore_token" : "restore_token",
                 start_code);
@@ -696,7 +701,7 @@ tr_portal_session_t *tr_portal_session_open_ex(uint32_t source_types,
             (void)tr_portal_store_clear_token();
         }
         ok = portal_open_once(s, source_types, want_remote_desktop, show_cursor,
-                              multiple, NULL, consent_timeout_sec, &start_code);
+                              multiple, true, consent_timeout_sec, &start_code, NULL);
     }
 
     if (!ok) {
@@ -1059,7 +1064,7 @@ static void apply_kscreen_virtual_mode(const char *name, int width, int height,
     (void)tr_proc_capture(argv_scale, 2000, 16384, false, NULL, NULL, &ec);
 }
 
-int tr_portal_virtual_ensure(int width, int height, int fps, float scale,
+int tr_portal_virtual_ensure(int width, int height, int fps, float scale, bool headless,
                              char *out_name, size_t out_cap) {
     pthread_mutex_lock(&g_virtual_mu);
     if (g_virtual_session && tr_portal_session_alive(g_virtual_session)) {
@@ -1090,9 +1095,10 @@ int tr_portal_virtual_ensure(int width, int height, int fps, float scale,
     if (before_n < 0) before_n = 0;
 
     /* Pure ScreenCast VIRTUAL session: KWin creates a virtual output while session is alive.
-     * Input on virtual outputs is handled by /dev/uinput via tr_displays_kde_map_geometry(). */
+     * Input on virtual outputs is handled by /dev/uinput via tr_displays_kde_map_geometry().
+     * With --headless, prefer RemoteDesktop instead to use KDE pre-authorization. */
     tr_portal_session_t *vs = tr_portal_session_open_ex(
-        TR_PORTAL_SOURCE_VIRTUAL, false, true, false, false, 60);
+        TR_PORTAL_SOURCE_VIRTUAL, headless, true, false, false, 60);
     if (!vs) {
         return -1;
     }

@@ -79,7 +79,7 @@ int tr_portal_session_take_pw_fd(tr_portal_session_t *s);
 bool tr_portal_session_alive(tr_portal_session_t *s);
 
 /* Portal VIRTUAL virtual monitor lifecycle (kept alive until removed or host stops). */
-int tr_portal_virtual_ensure(int width, int height, int fps, float scale,
+int tr_portal_virtual_ensure(int width, int height, int fps, float scale, bool headless,
                              char *out_name, size_t out_cap);
 int tr_portal_virtual_remove(const char *name);
 tr_portal_session_t *tr_portal_virtual_acquire(const char *display_id);

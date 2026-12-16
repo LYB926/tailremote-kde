@@ -96,12 +96,13 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
     return count;
 }
 
-int tr_capture_ensure_headless(int width, int height, int fps, float scale,
+int tr_capture_ensure_headless(int width, int height, int fps, float scale, bool headless,
                                char *out_name, size_t out_cap) {
     if (tr_desktop_backend_active() == TR_BACKEND_PORTAL) {
 #ifdef TAILREMOTE_HAS_PORTAL
-        return tr_portal_virtual_ensure(width, height, fps, scale, out_name, out_cap);
+        return tr_portal_virtual_ensure(width, height, fps, scale, headless, out_name, out_cap);
 #else
+        (void)headless;
         (void)width; (void)height; (void)fps; (void)scale; (void)out_name; (void)out_cap;
         return -1;
 #endif

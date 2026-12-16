@@ -59,7 +59,7 @@ typedef struct tr_capture tr_capture_t;
 int tr_capture_list_displays(tr_display_t *out, int max_out);
 
 /* Create or resize a headless Hyprland output (e.g. "TAILREMOTE"). Returns 0 on success. */
-int tr_capture_ensure_headless(int width, int height, int fps, float scale,
+int tr_capture_ensure_headless(int width, int height, int fps, float scale, bool headless,
                                char *out_name, size_t out_cap);
 
 /* Remove a previously created headless Hyprland output. Returns 0 on success. */
