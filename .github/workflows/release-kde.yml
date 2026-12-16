@@ -1,0 +1,291 @@
+name: Release KDE Linux
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (e.g. 2.0.0-kde.1)'
+        required: true
+      draft:
+        description: 'Create GitHub Release as a draft'
+        type: boolean
+        default: true
+      notes:
+        description: 'Optional extra release notes'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-kde-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    runs-on: ubuntu-24.04
+    permissions: {}
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      pkgver: ${{ steps.v.outputs.pkgver }}
+      tag: ${{ steps.v.outputs.tag }}
+      draft: ${{ steps.v.outputs.draft }}
+    steps:
+      - id: v
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            RAW="${{ inputs.version }}"
+            DRAFT="${{ inputs.draft }}"
+          else
+            RAW="${GITHUB_REF_NAME}"
+            DRAFT="false"
+          fi
+          VERSION="${RAW#v}"
+          PKGVER="${VERSION//-/_}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "pkgver=${PKGVER}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "draft=${DRAFT}" >> "$GITHUB_OUTPUT"
+
+  build-arch:
+    name: Arch / CachyOS / Manjaro (x86_64 .pkg.tar.zst)
+    needs: meta
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            cmake ninja pkgconf wayland wayland-protocols libpipewire dbus libei \
+            wl-clipboard curl openssl bzip2 tar zstd python esbuild nodejs
+
+      - name: Build & test Arch package (x86_64 generic ISA)
+        env:
+          PKGVER: ${{ needs.meta.outputs.pkgver }}
+        run: |
+          useradd -m builder
+          WORK_DIR="/tmp/tailremote-arch-pkg"
+          mkdir -p "$WORK_DIR" dist
+          cp linux/packaging/arch/PKGBUILD linux/packaging/arch/tailremote.install "$WORK_DIR/"
+          sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" "$WORK_DIR/PKGBUILD"
+          chown -R builder:builder "$WORK_DIR"
+          chmod -R a+rX "$PWD"
+          echo 'COMPRESSZST=(zstd -c -T0 -19 -)' >> /etc/makepkg.conf
+          su - builder -c "cd '$WORK_DIR' && TAILREMOTE_SRC_DIR='$PWD' makepkg -f --noconfirm"
+          cp "$WORK_DIR"/tailremote-kde-*.pkg.tar.zst dist/
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arch-x86_64
+          path: dist/tailremote-kde-*.pkg.tar.zst
+          if-no-files-found: error
+
+  build-deb-portable:
+    name: Debian/Ubuntu .deb & Portable .tar.gz (${{ matrix.arch }})
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            artifact: linux-deb-portable-x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            artifact: linux-deb-portable-aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build make gcc pkg-config \
+            libwayland-dev wayland-protocols \
+            libpipewire-0.3-dev libdbus-1-dev libei-dev \
+            python3 curl bzip2 dpkg-dev
+
+      - name: Cache minimal static Mbed TLS (${{ matrix.arch }})
+        uses: actions/cache@v4
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-linux-${{ matrix.arch }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.sh', 'tailrtc/third_party/mbedtls_tailrtc_config.h') }}
+
+      - name: Build minimal static Mbed TLS 3.6.x
+        run: ./tailrtc/scripts/build_mbedtls_min.sh
+
+      - name: Build & test TailRemote KDE (static Mbed TLS)
+        run: |
+          cmake -S linux -B build-linux -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DTAILRTC_CRYPTO_BACKEND=mbedtls \
+            -DTAILREMOTE_VERSION="${{ needs.meta.outputs.version }}"
+          cmake --build build-linux --parallel
+          ctest --test-dir build-linux --output-on-failure
+
+      - name: Verify zero OpenSSL dynamic dependency
+        run: |
+          ldd build-linux/tailremote
+          if ldd build-linux/tailremote | grep -qE 'libssl\.so|libcrypto\.so'; then
+            echo "::error::Portable binary unexpectedly links dynamic OpenSSL"
+            exit 1
+          fi
+
+      - name: Package .deb and portable .tar.gz
+        run: |
+          chmod +x linux/packaging/package-linux.sh
+          ./linux/packaging/package-linux.sh \
+            --binary build-linux/tailremote \
+            --version "${{ needs.meta.outputs.version }}" \
+            --arch "${{ matrix.arch }}" \
+            --out-dir dist \
+            --deb --tarball
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/tailremote-kde_*.deb
+            dist/tailremote-kde-*.tar.gz
+          if-no-files-found: error
+
+  build-rpm:
+    name: Fedora / openSUSE .rpm (${{ matrix.arch }})
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            artifact: linux-rpm-x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            artifact: linux-rpm-aarch64
+    runs-on: ${{ matrix.runner }}
+    container: fedora:41
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Fedora build dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            cmake ninja-build make gcc pkgconf-pkg-config \
+            wayland-devel wayland-protocols-devel \
+            pipewire-devel dbus-devel libei-devel \
+            rpm-build python3 curl bzip2 tar
+
+      - name: Cache minimal static Mbed TLS (Fedora ${{ matrix.arch }})
+        uses: actions/cache@v4
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-fedora41-${{ matrix.arch }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.sh', 'tailrtc/third_party/mbedtls_tailrtc_config.h') }}
+
+      - name: Build minimal static Mbed TLS 3.6.x
+        run: ./tailrtc/scripts/build_mbedtls_min.sh
+
+      - name: Build & test TailRemote KDE (static Mbed TLS)
+        run: |
+          cmake -S linux -B build-linux -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DTAILRTC_CRYPTO_BACKEND=mbedtls \
+            -DTAILREMOTE_VERSION="${{ needs.meta.outputs.version }}"
+          cmake --build build-linux --parallel
+          ctest --test-dir build-linux --output-on-failure
+
+      - name: Build RPM package
+        env:
+          PKGVER: ${{ needs.meta.outputs.pkgver }}
+        run: |
+          mkdir -p /tmp/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS} dist
+          rpmbuild -bb linux/packaging/tailremote-kde.spec \
+            --define "_topdir /tmp/rpmbuild" \
+            --define "_tr_version ${PKGVER}" \
+            --define "_tr_release 1" \
+            --define "_tr_binary ${PWD}/build-linux/tailremote" \
+            --define "_tr_src ${PWD}"
+          cp /tmp/rpmbuild/RPMS/${{ matrix.arch }}/tailremote-kde-*.rpm dist/
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/tailremote-kde-*.rpm
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [meta, build-arch, build-deb-portable, build-rpm]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-raw
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        run: |
+          mkdir -p release-artifacts
+          cp release-raw/* release-artifacts/
+          (cd release-artifacts && sha256sum tailremote-kde* > SHA256SUMS.txt)
+          ls -lh release-artifacts/
+          cat release-artifacts/SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXTRA_NOTES: ${{ inputs.notes || '' }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          VER: ${{ needs.meta.outputs.version }}
+          IS_DRAFT: ${{ needs.meta.outputs.draft }}
+        run: |
+          cat > release-notes.md <<EOF
+          ## TailRemote KDE ${TAG}
+
+          Native pure-C11 remote desktop host for **KDE Plasma 6 Wayland** (and Hyprland/wlroots) over Tailscale.
+
+          ### Packages
+          - **Arch / CachyOS / EndeavourOS / Manjaro (`x86_64`)**: \`sudo pacman -U tailremote-kde-*.pkg.tar.zst\`
+          - **Ubuntu / Debian / Kubuntu / KDE Neon (`amd64` / `arm64`)**: \`sudo apt install ./tailremote-kde_*.deb\`
+          - **Fedora KDE / Nobara / openSUSE (`x86_64` / `aarch64`)**: \`sudo dnf install ./tailremote-kde-*.rpm\`
+          - **Universal Portable Tarball (`x86_64` / `aarch64`)**: extract \`tailremote-kde-${VER}-linux-*.tar.gz\` and run \`sudo ./install.sh\`
+
+          *(Debian, Fedora, and Portable builds statically link minimal Mbed TLS 3.6.x, avoiding \`libssl.so.3\` / \`libssl.so.4\` cross-distro ABI conflicts; VA-API / NVENC drivers are loaded dynamically at runtime for AMD, Intel, and NVIDIA GPUs.)*
+
+          ### First-Time Setup (KDE Plasma 6 Wayland)
+          \`\`\`bash
+          tailremote authorize
+          systemctl --user daemon-reload
+          systemctl --user enable --now tailremote-host.service
+          \`\`\`
+          EOF
+          if [[ -n "$EXTRA_NOTES" ]]; then
+            printf '\n---\n\n%s\n' "$EXTRA_NOTES" >> release-notes.md
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-artifacts/* --clobber
+          else
+            FLAGS=(--title "TailRemote KDE ${TAG}" --target "$GITHUB_SHA" --notes-file release-notes.md)
+            if [[ "$IS_DRAFT" == "true" ]]; then
+              FLAGS+=(--draft)
+            else
+              FLAGS+=(--latest)
+            fi
+            gh release create "$TAG" release-artifacts/* "${FLAGS[@]}"
+          fi

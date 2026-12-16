@@ -5,9 +5,9 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
-# Reuse shared pure-C11 TailRTC with system OpenSSL 3
+# Reuse shared pure-C11 TailRTC (system OpenSSL 3 by default; pass -DTAILRTC_CRYPTO_BACKEND=mbedtls for portable builds)
 set(TAILRTC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(TAILRTC_CRYPTO_BACKEND "openssl" CACHE STRING "" FORCE)
+set(TAILRTC_CRYPTO_BACKEND "openssl" CACHE STRING "Crypto/DTLS backend for TailRTC (openssl or mbedtls)")
 set(TAILRTC_DTLS_SERVER_ONLY ON CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc" "${CMAKE_CURRENT_BINARY_DIR}/tailrtc")
 

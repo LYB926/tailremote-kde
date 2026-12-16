@@ -83,7 +83,7 @@ jobs:
       - name: Install Arch build dependencies
         run: |
           pacman -Syu --noconfirm --needed \
-            cmake ninja pkgconf wayland wayland-protocols libpipewire \
+            cmake ninja pkgconf wayland wayland-protocols libpipewire dbus libei \
             curl openssl bzip2 tar python
 
       - name: Build and test Linux host
