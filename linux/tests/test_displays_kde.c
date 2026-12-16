@@ -1,9 +1,17 @@
 #include "capture/tr_displays_kde.h"
 
-#include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#define CHECK(cond)                                                         \
+    do {                                                                    \
+        if (!(cond)) {                                                      \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            exit(1);                                                        \
+        }                                                                   \
+    } while (0)
 
 static bool near(double a, double b) {
     return fabs(a - b) < 0.5;
@@ -61,38 +69,38 @@ int main(void) {
 
     tr_display_t list[8];
     int n = tr_displays_kde_parse_json(k_json, strlen(k_json), list, 8);
-    assert(n == 2);
+    CHECK(n == 2);
 
-    assert(strcmp(list[0].id, "DP-1") == 0);
-    assert(list[0].width == 3840);
-    assert(list[0].height == 2160);
-    assert(list[0].refresh_hz == 60);
-    assert(near(list[0].scale, 1.4));
-    assert(list[0].primary == true);
-    assert(list[0].headless == false);
+    CHECK(strcmp(list[0].id, "DP-1") == 0);
+    CHECK(list[0].width == 3840);
+    CHECK(list[0].height == 2160);
+    CHECK(list[0].refresh_hz == 60);
+    CHECK(near(list[0].scale, 1.4));
+    CHECK(list[0].primary == true);
+    CHECK(list[0].headless == false);
 
     /* Rotated 90 deg: physical size swapped to 1080x1920 */
-    assert(strcmp(list[1].id, "HDMI-A-1") == 0);
-    assert(list[1].x == -1080);
-    assert(list[1].width == 1080);
-    assert(list[1].height == 1920);
-    assert(list[1].refresh_hz == 60);
-    assert(list[1].primary == false);
+    CHECK(strcmp(list[1].id, "HDMI-A-1") == 0);
+    CHECK(list[1].x == -1080);
+    CHECK(list[1].width == 1080);
+    CHECK(list[1].height == 1920);
+    CHECK(list[1].refresh_hz == 60);
+    CHECK(list[1].primary == false);
 
     double dx, dy, dw, dh, mx, my, mw, mh;
-    assert(tr_displays_kde_map_geometry(list, n, "DP-1", &dx, &dy, &dw, &dh, &mx, &my, &mw, &mh));
-    assert(near(dx, -1080.0));
-    assert(near(dy, 0.0));
-    assert(near(dw, 1080.0 + 3840.0 / 1.4));
-    assert(near(dh, 1920.0));
-    assert(near(mx, 0.0));
-    assert(near(mw, 3840.0 / 1.4));
-    assert(near(mh, 2160.0 / 1.4));
+    CHECK(tr_displays_kde_map_geometry(list, n, "DP-1", &dx, &dy, &dw, &dh, &mx, &my, &mw, &mh));
+    CHECK(near(dx, -1080.0));
+    CHECK(near(dy, 0.0));
+    CHECK(near(dw, 1080.0 + 3840.0 / 1.4));
+    CHECK(near(dh, 1920.0));
+    CHECK(near(mx, 0.0));
+    CHECK(near(mw, 3840.0 / 1.4));
+    CHECK(near(mh, 2160.0 / 1.4));
 
-    assert(tr_displays_kde_map_geometry(list, n, "HDMI-A-1", &dx, &dy, &dw, &dh, &mx, &my, &mw, &mh));
-    assert(near(mx, -1080.0));
-    assert(near(mw, 1080.0));
-    assert(near(mh, 1920.0));
+    CHECK(tr_displays_kde_map_geometry(list, n, "HDMI-A-1", &dx, &dy, &dw, &dh, &mx, &my, &mw, &mh));
+    CHECK(near(mx, -1080.0));
+    CHECK(near(mw, 1080.0));
+    CHECK(near(mh, 1920.0));
 
     printf("test_displays_kde: OK\n");
     return 0;

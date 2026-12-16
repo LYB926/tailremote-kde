@@ -1,8 +1,16 @@
 #include "portal/tr_portal_streams.h"
 
-#include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#define CHECK(cond)                                                         \
+    do {                                                                    \
+        if (!(cond)) {                                                      \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            exit(1);                                                        \
+        }                                                                   \
+    } while (0)
 
 static void make_display(tr_display_t *d, const char *id, int x, int y,
                          int w, int h, float scale, bool primary) {
@@ -49,16 +57,16 @@ int main(void) {
     streams[2].has_position = true;
 
     bool exact = false;
-    assert(tr_portal_match_stream(streams, 3, displays, 3, "DP-1", &exact) == 2 && exact);
-    assert(tr_portal_match_stream(streams, 3, displays, 3, "HDMI-A-1", &exact) == 1 && exact);
-    assert(tr_portal_match_stream(streams, 3, displays, 3, "DP-2", &exact) == 0 && exact);
+    CHECK(tr_portal_match_stream(streams, 3, displays, 3, "DP-1", &exact) == 2 && exact);
+    CHECK(tr_portal_match_stream(streams, 3, displays, 3, "HDMI-A-1", &exact) == 1 && exact);
+    CHECK(tr_portal_match_stream(streams, 3, displays, 3, "DP-2", &exact) == 0 && exact);
     /* Empty display_id selects primary display (DP-1 -> stream 2) */
-    assert(tr_portal_match_stream(streams, 3, displays, 3, "", &exact) == 2 && exact);
+    CHECK(tr_portal_match_stream(streams, 3, displays, 3, "", &exact) == 2 && exact);
 
     /* Unmatched display (not in negotiated stream set) falls back to index 0 with exact=false */
     tr_portal_stream_entry_t single[1] = { streams[2] };
-    assert(tr_portal_match_stream(single, 1, displays, 3, "HDMI-A-1", &exact) == 0 && !exact);
-    assert(tr_portal_match_stream(single, 1, displays, 3, "DP-1", &exact) == 0 && exact);
+    CHECK(tr_portal_match_stream(single, 1, displays, 3, "HDMI-A-1", &exact) == 0 && !exact);
+    CHECK(tr_portal_match_stream(single, 1, displays, 3, "DP-1", &exact) == 0 && exact);
 
     /* Stream without position matches uniquely by size */
     tr_portal_stream_entry_t no_pos[2];
@@ -69,20 +77,20 @@ int main(void) {
     no_pos[1].node_id = 202;
     no_pos[1].logical_w = 2743;
     no_pos[1].logical_h = 1543;
-    assert(tr_portal_match_stream(no_pos, 2, displays, 3, "DP-1", &exact) == 1 && exact);
-    assert(tr_portal_match_stream(no_pos, 2, displays, 3, "HDMI-A-1", &exact) == 0 && exact);
+    CHECK(tr_portal_match_stream(no_pos, 2, displays, 3, "DP-1", &exact) == 1 && exact);
+    CHECK(tr_portal_match_stream(no_pos, 2, displays, 3, "HDMI-A-1", &exact) == 0 && exact);
 
     /* Ambiguous identical-size streams without position: exact=false */
     no_pos[1].logical_w = 1920;
     no_pos[1].logical_h = 1080;
-    assert(tr_portal_match_stream(no_pos, 2, displays, 3, "HDMI-A-1", &exact) == 0 && !exact);
+    CHECK(tr_portal_match_stream(no_pos, 2, displays, 3, "HDMI-A-1", &exact) == 0 && !exact);
 
     /* Direct mapping_id match takes precedence */
     snprintf(no_pos[1].mapping_id, sizeof(no_pos[1].mapping_id), "HDMI-A-1");
-    assert(tr_portal_match_stream(no_pos, 2, displays, 3, "HDMI-A-1", &exact) == 1 && exact);
+    CHECK(tr_portal_match_stream(no_pos, 2, displays, 3, "HDMI-A-1", &exact) == 1 && exact);
 
     /* Empty stream list */
-    assert(tr_portal_match_stream(streams, 0, displays, 3, "DP-1", &exact) == -1 && !exact);
+    CHECK(tr_portal_match_stream(streams, 0, displays, 3, "DP-1", &exact) == -1 && !exact);
 
     /* Real KDE Plasma 6.8 scenario: KScreen reports eDP-1 at (-960, 7) rotated 1200x1920 @ 1.25x
      * and DP-1 at (0, 0) 3840x2160 @ 1.4x, while Portal normalizes origin to (0, 0):
@@ -107,8 +115,8 @@ int main(void) {
     kde_streams[1].logical_h = 1536;
     kde_streams[1].has_position = true;
 
-    assert(tr_portal_match_stream(kde_streams, 2, kde_disp, 2, "DP-1", &exact) == 0 && exact);
-    assert(tr_portal_match_stream(kde_streams, 2, kde_disp, 2, "eDP-1", &exact) == 1 && exact);
+    CHECK(tr_portal_match_stream(kde_streams, 2, kde_disp, 2, "DP-1", &exact) == 0 && exact);
+    CHECK(tr_portal_match_stream(kde_streams, 2, kde_disp, 2, "eDP-1", &exact) == 1 && exact);
 
     printf("test_portal_streams: OK\n");
     return 0;

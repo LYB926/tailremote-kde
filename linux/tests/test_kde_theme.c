@@ -1,15 +1,22 @@
 #include "tr_kde_theme.h"
 
-#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
+#define CHECK(cond)                                                         \
+    do {                                                                    \
+        if (!(cond)) {                                                      \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            exit(1);                                                        \
+        }                                                                   \
+    } while (0)
+
 int main(void) {
     char tmpl[] = "/tmp/tr-kde-theme-XXXXXX";
     int fd = mkstemp(tmpl);
-    assert(fd >= 0);
+    CHECK(fd >= 0);
 
     static const char k_breeze_light[] =
         "[Colors:Selection]\n"
@@ -29,21 +36,21 @@ int main(void) {
         "AccentColor=120,80,240\n";
 
     ssize_t w = write(fd, k_breeze_light, strlen(k_breeze_light));
-    assert(w == (ssize_t)strlen(k_breeze_light));
+    CHECK(w == (ssize_t)strlen(k_breeze_light));
     close(fd);
 
     tr_omarchy_theme_t t;
-    assert(tr_kde_theme_parse_file(tmpl, &t));
-    assert(t.detected);
-    assert(strcmp(t.bg, "#eff0f1") == 0);
-    assert(strcmp(t.fg, "#232629") == 0);
-    assert(strcmp(t.surface, "#ffffff") == 0);
-    assert(strcmp(t.accent, "#7850f0") == 0); /* General.AccentColor overrides Selection */
-    assert(strcmp(t.color1, "#da4453") == 0);
-    assert(strcmp(t.color2, "#27ae60") == 0);
-    assert(strcmp(t.color3, "#f67400") == 0);
-    assert(strcmp(t.color8, "#707d8a") == 0);
-    assert(strcmp(t.theme_name, "BreezeLight") == 0);
+    CHECK(tr_kde_theme_parse_file(tmpl, &t));
+    CHECK(t.detected);
+    CHECK(strcmp(t.bg, "#eff0f1") == 0);
+    CHECK(strcmp(t.fg, "#232629") == 0);
+    CHECK(strcmp(t.surface, "#ffffff") == 0);
+    CHECK(strcmp(t.accent, "#7850f0") == 0); /* General.AccentColor overrides Selection */
+    CHECK(strcmp(t.color1, "#da4453") == 0);
+    CHECK(strcmp(t.color2, "#27ae60") == 0);
+    CHECK(strcmp(t.color3, "#f67400") == 0);
+    CHECK(strcmp(t.color8, "#707d8a") == 0);
+    CHECK(strcmp(t.theme_name, "BreezeLight") == 0);
 
     unlink(tmpl);
     printf("test_kde_theme: OK\n");
