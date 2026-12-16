@@ -7,3 +7,5 @@ macos/dist/
 __pycache__/
 dist/
 tailrtc/.deps/
+# Local CMake/Ninja build artifacts (rebuild via `cmake -S linux -B linux/build -G Ninja`)
+linux/build/
