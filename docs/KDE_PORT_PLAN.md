@@ -143,13 +143,13 @@ Measured on CachyOS / KDE Plasma 6.8.4 / KWin 6.8.4 / `Mesa Gallium 26.3.2` (`AM
 
 ---
 
-## 5. Phase 2: KDE Ecosystem Parity & Polish
+## 5. Phase 2: KDE Ecosystem Parity & Polish (Implemented — Ready for Live Verification)
 
-1. **Portal `VIRTUAL` Virtual Monitor (`tr_capture_ensure_headless` / `tr_capture_remove_headless`)**
-   - Request ScreenCast `source_types = 4` (`VIRTUAL`) with separate restore token slot in `portal.json`; ensure `/dev/uinput` targets the virtual output's coordinates (since KWin ignores Portal input on virtual outputs).
-2. **KDE Color Scheme Sync (`kdeglobals`)**
-   - Parse `~/.config/kdeglobals` (`[Colors:Window]`, `[Colors:View]`, `[Colors:Selection]`, `[General] ColorScheme`) into `tr_omarchy_theme_t` (or generalized `tr_desktop_theme_t`) with `inotify` watch on `kdeglobals` so the Hub panel follows Plasma Light/Dark/Accent themes live.
-3. **KDE System Tray (StatusNotifierItem)**
-   - Add lightweight `libdbus-1` SNI (`org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`) helper in `tailremote` for Plasma taskbar status indicator and quick actions (Open Hub, Copy URL, Toggle Service), replacing `waybar-tailremote.sh` on KDE.
-4. **Optional Multi-Monitor Portal Enhancement**
-   - Evaluate `SelectSources` `multiple: true` on `xdg-desktop-portal-kde` 6.8 to allow instant multi-monitor switching without re-prompting.
+1. **Portal `VIRTUAL` Virtual Monitor (`tr_capture_ensure_headless` / `tr_capture_remove_headless`)** — Done
+   - Added `virtualRestoreToken` slot in `portal.json` (`tr_portal_store.{h,c}`), `tr_portal_virtual_ensure` / `tr_portal_virtual_remove` / `tr_portal_virtual_acquire` in `tr_portal_session.{h,c}` (ScreenCast `source_types = 4` + best-effort `kscreen-doctor` mode/scale), and wired `tr_capture_displays.c` + `tr_capture_portal.c` (`OpenPipeWireRemote` reuse without closing the virtual output on viewer disconnect).
+2. **KDE Color Scheme Sync (`kdeglobals`)** — Done
+   - Added `tr_kde_theme.{h,c}` + `test_kde_theme.c` parsing `~/.config/kdeglobals` (`[Colors:Window]`, `[Colors:View]`, `[Colors:Selection]`, `[General] AccentColor`/`ColorScheme`, `[KDE] LookAndFeelPackage`) with `inotify` live reload in `tr_panel_wayland.c` and fallback in `tr_panel_runtime.c` (preserving `linux/kde` platform tag).
+3. **KDE System Tray (StatusNotifierItem)** — Done
+   - Added pure-C `libdbus-1` SNI + `com.canonical.dbusmenu` module (`tr_tray_sni.{h,c}`) wired into `main.c` (`cmd_up`) with embedded 22×22 icon (emerald dot when viewers are connected), left-click Hub launcher, middle-click URL copy, right-click menu (Open Hub / Copy Share URL / Re-authorize Portal / Quit), and `StatusNotifierWatcher` auto-reregister (`TAILREMOTE_NO_TRAY=1` opt-out).
+4. **Multi-Monitor Portal Enhancement (`SelectSources` `multiple: true`)** — Done
+   - Parsed all `streams: a(ua{sv})` entries in `tr_portal_session.c`, added geometric stream-to-display matcher `tr_portal_streams.{h,c}` + `test_portal_streams.c`, enabled `multiple=true` when >1 display is active (or `TAILREMOTE_PORTAL_MULTIPLE=1`), and allowed concurrent viewers to share an already-open multi-stream session via `OpenPipeWireRemote`.
