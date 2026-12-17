@@ -683,7 +683,7 @@ tr_portal_session_t *tr_portal_session_open_ex(uint32_t source_types,
     register_portal_app_id(s->bus);
 
     dbus_uint32_t start_code = 99;
-    bool used_restore_token;
+    bool used_restore_token = false;
     bool ok = portal_open_once(s, source_types, want_remote_desktop, show_cursor,
                                multiple, force_reprompt, consent_timeout_sec, &start_code, &used_restore_token);
 

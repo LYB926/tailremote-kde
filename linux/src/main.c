@@ -757,6 +757,7 @@ static int cmd_authorize(int argc, char **argv) {
     return tr_portal_session_authorize(force);
 #else
     (void)force;
+    (void)headless;
     fprintf(stderr, "Portal backend was not compiled into this binary (missing dbus-1 or libpipewire).\n");
     return 1;
 #endif
