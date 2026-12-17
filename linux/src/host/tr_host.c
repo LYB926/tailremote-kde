@@ -426,7 +426,7 @@ int tr_host_start(tr_host_t *host) {
     if (host->cfg.headless) {
         tr_display_t d[4];
         if (tr_capture_list_displays(d, 4) <= 0) {
-            tr_capture_ensure_headless(1920, 1080, 60, 1.0f,
+            tr_capture_ensure_headless(1920, 1080, 60, 1.0f, host->cfg.headless,
                                        host->headless_name, sizeof(host->headless_name));
         }
     }

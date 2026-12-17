@@ -72,6 +72,15 @@ systemctl --user daemon-reload
 systemctl --user enable --now tailremote-host.service
 ```
 
+**Headless KDE** (alternative to the steps above, requires `busctl`): Before the first launch, run `tailremote authorize --headless` to grant persistent remote access. Ensure a Plasma Wayland session is running, then run `tailremote up --headless`.
+
+Over SSH, check `WAYLAND_DISPLAY` and use the reported value instead of `wayland-1` in this example:
+
+```bash
+systemctl --user show-environment | grep '^WAYLAND_DISPLAY='
+WAYLAND_DISPLAY=wayland-1 tailremote up --headless
+```
+
 **Optional (recommended for KDE lockscreen password unlock & virtual monitors via `/dev/uinput`):**
 
 ```bash
@@ -147,6 +156,15 @@ tailremote authorize
 # 2. 启用并启动后台服务
 systemctl --user daemon-reload
 systemctl --user enable --now tailremote-host.service
+```
+
+**无头 KDE**（替代上述步骤，需 `busctl`）：首次启动需要执行 `tailremote authorize --headless` 授予持久远程访问权限。确保 Plasma Wayland 会话正在运行，然后执行 `tailremote up --headless`。
+
+通过 SSH 启动时，先查询 `WAYLAND_DISPLAY`，再将示例中的 `wayland-1` 替换为实际值：
+
+```bash
+systemctl --user show-environment | grep '^WAYLAND_DISPLAY='
+WAYLAND_DISPLAY=wayland-1 tailremote up --headless
 ```
 
 **可选（推荐，开启 `/dev/uinput` 以支持锁屏直接输密码解锁与虚拟屏键鼠）：**

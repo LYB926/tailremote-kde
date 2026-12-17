@@ -79,7 +79,7 @@ int tr_portal_session_take_pw_fd(tr_portal_session_t *s);
 bool tr_portal_session_alive(tr_portal_session_t *s);
 
 /* Portal VIRTUAL virtual monitor lifecycle (kept alive until removed or host stops). */
-int tr_portal_virtual_ensure(int width, int height, int fps, float scale,
+int tr_portal_virtual_ensure(int width, int height, int fps, float scale, bool headless,
                              char *out_name, size_t out_cap);
 int tr_portal_virtual_remove(const char *name);
 tr_portal_session_t *tr_portal_virtual_acquire(const char *display_id);
@@ -95,6 +95,7 @@ int tr_portal_session_notify_key(tr_portal_session_t *s, int32_t evdev_keycode, 
 
 /* Interactive local authorization helper for `tailremote authorize`. Returns 0 on success. */
 int tr_portal_session_authorize(bool force_reprompt);
+int tr_portal_authorize_headless(void);
 
 /* Lightweight D-Bus ScreenSaver idle inhibitor (org.freedesktop.ScreenSaver.Inhibit). */
 typedef struct tr_dbus_idle_inhibit tr_dbus_idle_inhibit_t;
