@@ -260,10 +260,10 @@ jobs:
           Native pure-C11 remote desktop host for **KDE Plasma 6 Wayland** (and Hyprland/wlroots) over Tailscale.
 
           ### Packages
-          - **Arch / CachyOS / EndeavourOS / Manjaro (`x86_64`)**: \`sudo pacman -U tailremote-kde-*.pkg.tar.zst\`
-          - **Ubuntu / Debian / Kubuntu / KDE Neon (`amd64` / `arm64`)**: \`sudo apt install ./tailremote-kde_*.deb\`
-          - **Fedora KDE / Nobara / openSUSE (`x86_64` / `aarch64`)**: \`sudo dnf install ./tailremote-kde-*.rpm\`
-          - **Universal Portable Tarball (`x86_64` / `aarch64`)**: extract \`tailremote-kde-${VER}-linux-*.tar.gz\` and run \`sudo ./install.sh\`
+          - **Arch / CachyOS / EndeavourOS / Manjaro (\`x86_64\`)**: \`sudo pacman -U tailremote-kde-*.pkg.tar.zst\`
+          - **Ubuntu / Debian / Kubuntu / KDE Neon (\`amd64\` / \`arm64\`)**: \`sudo apt install ./tailremote-kde_*.deb\`
+          - **Fedora KDE / Nobara / openSUSE (\`x86_64\` / \`aarch64\`)**: \`sudo dnf install ./tailremote-kde-*.rpm\`
+          - **Universal Portable Tarball (\`x86_64\` / \`aarch64\`)**: extract \`tailremote-kde-${VER}-linux-*.tar.gz\` and run \`sudo ./install.sh\`
 
           *(Debian, Fedora, and Portable builds statically link minimal Mbed TLS 3.6.x, avoiding \`libssl.so.3\` / \`libssl.so.4\` cross-distro ABI conflicts; VA-API / NVENC drivers are loaded dynamically at runtime for AMD, Intel, and NVIDIA GPUs.)*
 
