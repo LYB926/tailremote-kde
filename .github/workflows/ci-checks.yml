@@ -18,6 +18,23 @@ on:
       - 'linux/**'
       - 'shared/**'
       - '.github/workflows/ci-checks.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'web/**'
+      - 'scripts/minify-web.py'
+      - 'tests/*.test.mjs'
+      - 'tests/clipboard-harness.mjs'
+      - 'tests/web_smoke.py'
+      - 'tests/e2e/smoke/cdp.py'
+      - 'tests/e2e/smoke/web_harness.py'
+      - 'tests/e2e/smoke/__init__.py'
+      - 'tests/linux/test_tailhttp_contract.py'
+      - 'tailrtc/**'
+      - 'linux/**'
+      - 'shared/**'
+      - '.github/workflows/ci-checks.yml'
   workflow_dispatch:
 
 permissions:

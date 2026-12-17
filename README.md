@@ -91,7 +91,7 @@ sudo usermod -aG input "$USER"   # log out and back in for group change to take 
 
 ### Tested Environment & Issues
 
-So far, this fork has only been tested on **Windows / Android browsers → CachyOS (KDE Plasma 6 Wayland, AMD GPU)**. Other distributions (Ubuntu / Debian / Fedora), Intel / NVIDIA GPUs, and ARM64 builds are built in CI and lightly tested or untested — if you run into any bugs, please [open an issue](https://github.com/LYB926/tailremote-kde/issues) with logs or `tailremote status` output.
+So far, this fork has been tested on **Windows / Android browsers → CachyOS (KDE Plasma 6 Wayland, AMD GPU & Intel iGPU, including headless KDE)**. Other distributions (Ubuntu / Debian / Fedora), NVIDIA GPUs, and ARM64 builds are built in CI and lightly tested or untested — if you run into any bugs, please [open an issue](https://github.com/LYB926/tailremote-kde/issues) with logs or `tailremote status` output.
 
 ### Credits & License
 
@@ -177,7 +177,7 @@ sudo usermod -aG input "$USER"   # 重新登录后生效
 
 ### 已测环境与问题反馈
 
-本项目目前仅在 **Windows / Android 浏览器 → CachyOS（KDE Plasma 6 Wayland，AMD 核显）** 环境下完整实测过。其他发行版（Ubuntu / Debian / Fedora）、Intel / NVIDIA 显卡以及 ARM64 包均由 GitHub Actions 自动构建、尚未逐一真机覆盖——如果遇到任何 Bug，欢迎直接提交 [Issue](https://github.com/LYB926/tailremote-kde/issues) 并附上日志或 `tailremote status` 输出。
+本项目目前已在 **Windows / Android 浏览器 → CachyOS（KDE Plasma 6 Wayland，AMD 核显及社区实测的 Intel 核显 / 无头 KDE）** 环境下验证通过。其他发行版（Ubuntu / Debian / Fedora）、NVIDIA 显卡以及 ARM64 包均由 GitHub Actions 自动构建、尚未逐一真机覆盖——如果遇到任何 Bug，欢迎直接提交 [Issue](https://github.com/LYB926/tailremote-kde/issues) 并附上日志或 `tailremote status` 输出。
 
 ### 致谢与许可
 
